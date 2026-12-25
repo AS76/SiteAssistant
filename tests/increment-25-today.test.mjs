@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { validDate, initialView, todayActions, todayBlockedTaskMeta, todayRoleQueues, recentActions, visibleModules, filterSortRecords, corePermissions, allowedTransitions, defaultViewState, navHubs, hubForView, counts, deviationManagementCount } from '../app/domain.mjs';
+import { validDate, initialView, todayActions, todayBlockedTaskMeta, todayRoleQueues, recentActions, visibleModules, filterSortRecords, corePermissions, allowedTransitions, defaultViewState, navHubs, hubForView, counts, deviationManagementCount, shortReference } from '../app/domain.mjs';
 import { navLabel, renderHubBar, renderSubStrip, renderMobileNav } from '../app/navigation.mjs';
 import { messages } from '../app/i18n.mjs';
 import { createOfflineStore, overlayPending, taskLocationNeedsReview } from '../app/offline.mjs';
@@ -150,7 +150,7 @@ function todayUi({ tasks = [], diary = [], snapshots = {}, modules = {}, memberR
     permissions: () => corePermissions(memberRole), currentModules: () => modules,
     moduleVisible: module => visibleModules([module], modules).length > 0,
     QUALITY_WIR_LIST_LIMIT: 500, QUALITY_ITP_LIST_LIMIT: 500, QUALITY_NCR_LIST_LIMIT: 500,
-    todayActions, todayBlockedTaskMeta, todayRoleQueues, recentActions, filterSortRecords, allowedTransitions, hasOpenProgressSteps, counts, deviationManagementCount, taskLocationNeedsReview,
+    todayActions, todayBlockedTaskMeta, todayRoleQueues, recentActions, filterSortRecords, allowedTransitions, hasOpenProgressSteps, counts, deviationManagementCount, taskLocationNeedsReview, shortReference,
     today: () => day, diaryDayAge: () => 0, operationalDay: () => ({ date: day, shift: 'day' }), validDate, notebookTime: () => '',
     language, t: key => messages[context.language][key], timeLabel: value => value,
     siteTasks: () => context.state.tasks.filter(row => row.siteId === context.siteId),
@@ -831,4 +831,15 @@ test('quality signal age follows the site operational day supplied by the caller
     day: '2026-04-15', operationalDayOf: () => '2026-04-11' });
   assert.equal(queues.quality.length, 1);
   assert.equal(queues.quality[0].days, 4);
+});
+
+test('blocked Today cards show a short reference instead of the full identifier', () => {
+  const id = '11111111-2222-4333-8444-555555555555';
+  const ui = todayUi({ tasks: [task(id, { status: 'blocked', last_block_note: 'Synthetic block' })] });
+  ui.context.renderToday();
+  const html = ui.nodes['#main'].innerHTML;
+  const card = html.match(/<section class="today-block"[\s\S]*?<\/section>/)?.[0] ?? '';
+  assert.match(card, />11111111…5555</);
+  assert.doesNotMatch(card, />11111111-2222-4333-8444-555555555555</);
+  assert.match(card, new RegExp(`data-id="${id}"`));
 });

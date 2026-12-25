@@ -14,7 +14,7 @@ import { taskFormalAcceptance, taskVerificationOutcome } from './domain.mjs';
 import { INSPECTION_STATUSES, inspectionStatusLabelKey, filterHseAssets, sortHseAssets, hseAssetCounts, inspectionOutcomeLabelKey, inspectionModeLabelKey, inspectionItemResultLabelKey, inspectionTally, sortInspections, inspectionSuggestion, inspectionProgress, inspectionPayload, inspectionPhotoRequired } from './domain.mjs';
 import { inspectionWorkflowStatusLabelKey, inspectionStatusActions } from './domain.mjs';
 import { FINDING_KINDS, findingKindLabelKey, findingStatusLabelKey, findingSeverityLabelKey, findingStatusActions } from './domain.mjs';
-import { deviationLinkLabel } from './domain.mjs';
+import { deviationLinkLabel, shortReference } from './domain.mjs';
 import { DASHBOARD_WIDGETS, defaultDashboardLayout, validDashboardWidgets } from './dashboard-layout.mjs';
 import { expiringPanelState } from './certifications-expiring-ui.mjs';
 import { declarationSection, progressStatusListMarkup, REJECT_NOTE_MIN } from './progress-declarations-ui.mjs';
@@ -1380,6 +1380,9 @@ function shouldShowCalmToday({ blockedTasks, verifyRows, workRows, diaryNext, in
     && queueRows !== null && queueRows.every(rows => Array.isArray(rows))
     && queueRows.every(rows => rows.length === 0);
 }
+// The blocked card and rows never print the whole identifier: the record
+// reference is the short readable form, while the open buttons keep the exact
+// id in their data-id attribute for the technical read (F-16).
 function todayBlockCard(task, day) {
   const { blockNote, overdueDays } = todayBlockedTaskMeta(task, day);
   const hasDue = validDate(task.due);
@@ -1392,7 +1395,7 @@ function todayBlockCard(task, day) {
     ['company', task.company || t('coreUnknown')],
   ];
   return `<section class="today-block" aria-label="${esc(t('todayBlockSection'))}">
-    <div class="today-block-head">${notebookState('blocked')}<span class="today-record-id num">${esc(task.id)}</span></div>
+    <div class="today-block-head">${notebookState('blocked')}<span class="today-record-id num">${esc(shortReference(task.id))}</span></div>
     <h2 class="today-block-title">${esc(task.title)}</h2>
     <p class="today-block-consequence today-block-reason">${esc(consequence)}</p>
     <div class="notebook-actions">${button('todayBlockOpen', 'today-open', `data-kind="task" data-id="${esc(task.id)}"`, 'notebook-primary')}</div>
@@ -1414,7 +1417,7 @@ function todayBlockedRow(item) {
   const consequence = [delay, t('todayBlockReason').replace('{text}', () => blockNote || t('todayBlockReasonUnknown'))].filter(Boolean).join(' · ');
   const context = item.meta.filter(Boolean).filter((value, index, values) => values.indexOf(value) === index);
   return `<li class="op-row today-blocked-row"><button type="button" class="today-row today-row-blocked" data-command="today-open" data-kind="task" data-id="${esc(item.id)}">
-    <span class="today-row-problem">${notebookState(item.status)}<strong>${esc(item.title)}</strong><span class="today-record-id num">${esc(item.id)}</span></span>
+    <span class="today-row-problem">${notebookState(item.status)}<strong>${esc(item.title)}</strong><span class="today-record-id num">${esc(shortReference(item.id))}</span></span>
     ${hasDue ? `<time class="num today-row-time due${overdueDays > 0 ? ' overdue' : ''}" datetime="${esc(item.due)}">${esc(dateLabel(item.due))}</time>` : `<span class="today-row-time">${t('noDue')}</span>`}
     <span class="today-row-sub">${esc(consequence)}</span>
     <span class="today-row-context">${esc(context.join(' · '))}</span>
