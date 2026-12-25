@@ -14,18 +14,18 @@ A cosa serve: riconoscere con quale account e con quale tipo di utente stai lavo
 La sezione **Il tuo account** mostra:
 
 - **nome** ed **email** dell'account con cui hai fatto accesso;
-- il **tipo di utente** nel cantiere selezionato: **Proprietario**, **Editor**, **Verificatore** o **Lettore**;
+- il **tipo di utente** nel cantiere selezionato: **Amministratore del cantiere**, **Editor**, **Verificatore** o **Lettore**;
 - il pulsante **Cambia la password**;
 - il pulsante **Sicurezza**, che apre le passkey dell'account;
 - se l'informativa è cambiata con una modifica che richiede una nuova presa visione, oppure se un trattamento richiede un consenso separato, la schermata che blocca l'accesso ai dati chiede la conferma o il consenso; il consenso separato si revoca dalla stessa schermata o da **Impostazioni**.
 
-Il tipo di utente è quello del cantiere scelto nel selettore in alto: lo stesso account può essere Proprietario in un cantiere e Lettore in un altro. Se nel cantiere selezionato non hai un ruolo, la finestra lo dice.
+Il tipo di utente è quello del cantiere scelto nel selettore in alto: lo stesso account può essere Amministratore in un cantiere e Lettore in un altro. Se nel cantiere selezionato non hai un ruolo, la finestra lo dice.
 
 Per cambiare la password servono la password attuale e una nuova password, diversa e di almeno **12 caratteri**. Al salvataggio le altre sessioni vengono chiuse. Se l'applicazione ti chiede di cambiare la password, l'avviso in alto resta un accesso rapido allo stesso modulo; se lo chiudi, il pulsante resta qui.
 
 ## Impostazioni cantiere
 
-Per modificare il fuso orario e l'inizio del giorno operativo serve una connessione e il ruolo **Proprietario** nel cantiere selezionato.
+Per modificare il fuso orario e l'inizio del giorno operativo serve una connessione e il ruolo **Amministratore** nel cantiere selezionato.
 
 1. Seleziona il cantiere e apri l'**ingranaggio** in alto a destra.
 2. In **Impostazioni cantiere**, scegli un **Fuso orario del cantiere** dall'elenco oppure digita un identificatore IANA, per esempio `Europe/London`.
@@ -36,13 +36,13 @@ Il salvataggio vale per tutti i membri del cantiere. Vedi [Il giorno operativo](
 
 ## Preset accessi modulo
 
-Se hai il ruolo **Proprietario**, nello stesso pannello trovi la sezione **Preset accessi modulo**. Scegli tra **Minimo** (solo Panoramica, Cantieri, Attività e Diario), **Standard** (tutti i moduli tranne quelli a spunta obbligatoria) e **Completo** (tutti i moduli), poi premi **Salva preset**. Un cantiere nuovo parte da **Minimo**.
+Se hai il ruolo **Amministratore del cantiere**, nello stesso pannello trovi la sezione **Preset accessi modulo**. Scegli tra **Minimo** (solo Panoramica, Cantieri, Attività e Diario), **Standard** (tutti i moduli tranne quelli a spunta obbligatoria) e **Completo** (tutti i moduli), poi premi **Salva preset**. Un cantiere nuovo parte da **Minimo**.
 
 Il preset definisce gli accessi predefiniti dei membri del cantiere: le scelte già registrate per un membro nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) restano invariate. I cantieri esistenti senza un preset sono stati portati a **Standard** dalla migrazione 113, senza modificare i preset espliciti né creare scelte esplicite per i membri. Dopo il salvataggio, la matrice degli accessi viene aggiornata. La sezione non è disponibile offline.
 
 ## Assistente
 
-Nella sezione **Assistente**, accanto al titolo trovi il nome del cantiere selezionato. Editor, Verificatori e Lettori vedono lo stato **Attivo** o **Disattivato**. Per cambiare le impostazioni servono una connessione e il ruolo **Proprietario**.
+Nella sezione **Assistente**, accanto al titolo trovi il nome del cantiere selezionato. Editor, Verificatori e Lettori vedono lo stato **Attivo** o **Disattivato**. Per cambiare le impostazioni servono una connessione e il ruolo **Amministratore del cantiere**.
 
 1. Seleziona il cantiere e apri l'ingranaggio delle **Impostazioni**.
 2. In **Assistente**, usa **Abilita l’assistente per questo cantiere** per attivarlo o disattivarlo.
@@ -51,7 +51,7 @@ Nella sezione **Assistente**, accanto al titolo trovi il nome del cantiere selez
 
 Le modifiche valgono per tutti i membri di quel cantiere e vengono registrate nell'audit. Per rispondere alle domande serve anche un provider configurato sul server. Vedi [Assistente dati](../assistente-ai/).
 
-Prima di attivare l'assistente, il **Proprietario** vede il riquadro della dichiarazione di trattamento con provider, modello, regione verificata, categorie di dati inviate, conservazione, uso e versione dell'informativa, e deve spuntare la presa visione esplicita. Se il server dichiara la dichiarazione mancante o non coperta dall'informativa approvata, l'attivazione resta disabilitata e viene mostrato il motivo. Un cantiere già attivo senza autorizzazione, o con un'autorizzazione non più valida, mostra lo stato mancante o scaduto e resta bloccato dalla chat finché il titolare non conferma di nuovo; per un cantiere già attivo e correttamente autorizzato, cambiare solo il tempo massimo di risposta non richiede una nuova presa visione. Il controllo è eseguito dal server prima di ogni chiamata al provider: la modifica di provider, modello, regione, categorie, conservazione, uso, versione dell'informativa o configurazione effettiva dell'endpoint invalida l'autorizzazione fino a una nuova conferma, senza ripiego automatico su un altro provider, modello, regione, conservazione o versione. La dichiarazione è un'attestazione dell'operatore letta dal software, non una verifica indipendente del contratto con il fornitore, dell'accordo sul trattamento (DPA), della regione effettiva o dell'informativa.
+Prima di attivare l'assistente, l'**Amministratore del cantiere** vede il riquadro della dichiarazione di trattamento con provider, modello, regione verificata, categorie di dati inviate, conservazione, uso e versione dell'informativa, e deve spuntare la presa visione esplicita. Se il server dichiara la dichiarazione mancante o non coperta dall'informativa approvata, l'attivazione resta disabilitata e viene mostrato il motivo. Un cantiere già attivo senza autorizzazione, o con un'autorizzazione non più valida, mostra lo stato mancante o scaduto e resta bloccato dalla chat finché il titolare non conferma di nuovo; per un cantiere già attivo e correttamente autorizzato, cambiare solo il tempo massimo di risposta non richiede una nuova presa visione. Il controllo è eseguito dal server prima di ogni chiamata al provider: la modifica di provider, modello, regione, categorie, conservazione, uso, versione dell'informativa o configurazione effettiva dell'endpoint invalida l'autorizzazione fino a una nuova conferma, senza ripiego automatico su un altro provider, modello, regione, conservazione o versione. La dichiarazione è un'attestazione dell'operatore letta dal software, non una verifica indipendente del contratto con il fornitore, dell'accordo sul trattamento (DPA), della regione effettiva o dell'informativa.
 
 ## Impostare valuta e formato
 
