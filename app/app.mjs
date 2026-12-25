@@ -4899,6 +4899,10 @@ async function submitWeeklyForm(form) {
       promisedDay: String(data.promised_day ?? '').trim(),
       confirmationForm: String(data.confirmation_form ?? '').trim(),
     };
+    // The selected lookahead week is the planning horizon of the taking too:
+    // the server checks the promised day against that week, exactly as it does
+    // for the proposal.
+    input.weekStart = lookaheadSelectedWeek();
     const takenById = String(data.taken_by_id ?? '').trim();
     if (takenById) input.takenById = takenById;
     const result = String(data.result ?? '').trim();

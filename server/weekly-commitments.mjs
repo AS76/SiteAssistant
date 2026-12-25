@@ -314,6 +314,19 @@ export function planningWeekStart(instant, timeZone) {
   return mondayOf(calendarDateFormatter(timeZone)(instant));
 }
 
+// The horizon is explicit: the promised day belongs to the planning week of the
+// request, the one the caller declares or the local week of the site containing
+// the request. Proposing and taking a promise share this rule, so the same day
+// is admissible in both acts or in neither.
+function assertWithinPlanningHorizon(promisedDay, planningWeek, timeZone) {
+  if (promisedDay === null) return;
+  const week = planningWeek ?? planningWeekStart(new Date(), timeZone);
+  if (promisedDay < week || promisedDay >= addDays(week, 7)) {
+    fail(422, `promised_day must fall in the planning week ${week} to ${addDays(week, 6)} (${timeZone}).`,
+      'COMMITMENT_OUTSIDE_HORIZON');
+  }
+}
+
 // The coordinator proposes a commitment for one task of the site. The task
 // belongs to the same site: a task of another site, even with double
 // membership, is not linkable and leaves no aggregate effect.
@@ -351,13 +364,7 @@ export async function createCommitment(db, siteId, input, user) {
     // the request, the one the caller declares or the local week containing the
     // request. Recording stays at the instant of the write, never backdated.
     const planningWeek = input.week_start == null ? null : weekKey(input.week_start);
-    if (promisedDay !== null) {
-      const week = planningWeek ?? planningWeekStart(new Date(), site.time_zone);
-      if (promisedDay < week || promisedDay >= addDays(week, 7)) {
-        fail(422, `promised_day must fall in the planning week ${week} to ${addDays(week, 6)} (${site.time_zone}).`,
-          'COMMITMENT_OUTSIDE_HORIZON');
-      }
-    }
+    assertWithinPlanningHorizon(promisedDay, planningWeek, site.time_zone);
     await tx.run(`INSERT INTO weekly_commitments
       (id, site_id, task_id, proposed_by_id, recorded_by_id, responsible_kind, responsible_name,
        result, criterion, promised_day, promised_time_zone, promised_day_cutoff,
@@ -382,6 +389,9 @@ export async function takeCommitment(db, siteId, commitmentId, input, user) {
   commitmentId = validId(commitmentId, 'commitment_id');
   const takenById = input.taken_by_id == null ? user.id : validId(input.taken_by_id, 'taken_by_id');
   const promisedDay = day(input.promised_day, 'promised_day');
+  // The planning week the taking declares, validated with the other input: an
+  // invalid week is refused before any read or write happens.
+  const planningWeek = input.week_start == null ? null : weekKey(input.week_start);
   const form = confirmationForm(input.confirmation_form);
   const result = input.result == null ? null : text(input.result, 'result', { required: true, max: MAX_RESULT });
   const criterion = input.criterion == null ? null : text(input.criterion, 'criterion', { required: true, max: MAX_CRITERION });
@@ -439,6 +449,11 @@ export async function takeCommitment(db, siteId, commitmentId, input, user) {
     // not the one stored when it was proposed: a site change in between must
     // not leave the commitment on a calendar nobody agreed to.
     const site = await calendar(tx, siteId);
+    // Taking obeys the same horizon as proposing: the promised day belongs to
+    // the planning week of the request, so a taking cannot move a promise into
+    // a week the coordinator never planned. Nothing is written when it is
+    // refused: the proposal stays proposed.
+    assertWithinPlanningHorizon(promisedDay, planningWeek, site.time_zone);
     const written = await tx.run(`UPDATE weekly_commitments SET
       status = 'preso', taken_by_id = ?, recorded_by_id = ?, promised_day = ?, taken_at = ?,
       promised_time_zone = ?, promised_day_cutoff = ?,
