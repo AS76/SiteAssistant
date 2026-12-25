@@ -147,7 +147,8 @@ test('41.04 A5 — both reconciliation counters toggle their loaded results and 
 test('41.05 M1 — one helper enforces money, hours, counts and percentage precision in IT/EN', () => {
   for (const [language, decimal, group] of [['it', ',', '.'], ['en', '.', ',']]) {
     const number = (value, kind, extra = {}) => formatDisplayNumber(value, { kind, language, ...extra });
-    assert.ok(number(2400, 'money').includes(`2${group}400${decimal}00`));
+    assert.equal(number(2400, 'money'), `2${group}400${decimal}00`);
+    assert.equal(number(2400, 'money', { currency: null }), `2${group}400${decimal}00`);
     assert.ok(number(3, 'money', { currency: 'CHF' }).includes(`3${decimal}00`));
     assert.equal(number(585.2, 'hours'), `585${decimal}2`);
     assert.equal(number(696, 'hours'), `696${decimal}0`);
@@ -163,9 +164,13 @@ test('41.05 M1 — one helper enforces money, hours, counts and percentage preci
     app.context.prefs.separators = 'auto';
     assert.equal(app.run('money(2400)'), number(2400, 'money'));
     app.context.prefs.separators = language === 'it' ? 'en' : 'it';
-    assert.equal(app.run('money(2400)'), formatDisplayNumber(2400, { kind: 'money', language: app.context.prefs.separators, currency: 'EUR' }));
+    const other = { kind: 'money', language: app.context.prefs.separators };
+    // F-18: an amount without a declared currency never takes one from the preference.
+    assert.equal(app.run('money(2400)'), formatDisplayNumber(2400, other));
+    assert.equal(app.run('money(2400, "USD")'), formatDisplayNumber(2400, { ...other, currency: 'USD' }));
     app.context.prefs.currency = 'invalid';
-    assert.equal(app.run('money(2400)'), '2400');
+    assert.equal(app.run('money(2400)'), formatDisplayNumber(2400, other));
+    assert.equal(app.run('money(2400, "invalid")'), '2400');
     assert.equal(app.run(`coreNumber(696, 'hours')`), `<span class="mono">696${decimal}0</span>`);
     const summary = app.run('earnedValueSummary({ available: true, ev_hours: 585.2, pv_hours: 696, ac_hours: 12.72, cpi: 1, spi: 0.84 })');
     for (const value of [`585${decimal}2`, `696${decimal}0`, `12${decimal}7`]) assert.ok(summary.includes(value));
