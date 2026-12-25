@@ -712,5 +712,11 @@
     "file": "126_users_access_expires_at.sql",
     "sqlite": "51e8a33b116d86f8c8e06301385eb9e72a9f358ee4df164b7b3ce5cf408262ee",
     "pg": "7d01202c43c5e46ab09fd89aefaf66f91c5e4eaa0926207a791b7fda9ea29c1f"
+  },
+  {
+    "version": "127",
+    "file": "127_weekly_commitment_constraints.sql",
+    "sqlite": "c584efbffcb244a677e4987883420a50f41b54e436622cd6406fa40dc02825ed",
+    "pg": "62f6efb568ac48134855f27af9530922cb6474b3619c95a32489ad09cfa8767f"
   }
 ]

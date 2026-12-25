@@ -509,6 +509,7 @@ test('the api client sends the documented read paths and maps the wire rows', as
     task_id: 'task-2', status: 'preso',
   });
   assert.equal('version' in weeklyCommitmentPayload({ result: 'Result' }), false);
+  assert.deepEqual(weeklyCommitmentPayload({ weekStart: '2026-04-20' }), { week_start: '2026-04-20' });
   assert.equal(weeklyCommitmentFromApi(null), null);
   assert.deepEqual(weeklyPpcFromApi(null), null);
 });

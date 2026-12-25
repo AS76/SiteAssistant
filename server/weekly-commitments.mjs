@@ -13,7 +13,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { moduleAllowed, requireModule } from './module-access.mjs';
-import { weekStart as mondayOf } from './operational-day.mjs';
+import { calendarDateFormatter, weekStart as mondayOf } from './operational-day.mjs';
 import { EDIT_ROLES, RepositoryError, requireRole } from './repository.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -24,6 +24,9 @@ const MAX_NAME = 300;
 const MAX_NOTE = 5000;
 const MAX_SOURCE = 1000;
 const MAX_DAY = 10;
+const MAX_CONSTRAINTS = 10;
+const MAX_CONSTRAINT_NOTE = 2000;
+const MAX_CONSTRAINT_LABEL = 300;
 
 // The module that coordinates the plan: the same tasks module the promise is
 // about. Phase one adds no navigation entry, so the existing module gate is the
@@ -46,6 +49,62 @@ export const REASON_CODES = Object.freeze([
   'priority_change', 'insufficient_confirmation', 'to_determine', 'other',
 ]);
 const NOTE_REQUIRED_REASONS = new Set(['other', 'to_determine']);
+export const CONSTRAINT_KINDS = Object.freeze(['material', 'access', 'hold', 'resource']);
+// The record a constraint may name, per kind. A material line and an ITP hold
+// always name theirs; a resource names an asset, a team or a company, or only a
+// label; an access condition is a label, because no record describes it.
+const CONSTRAINT_REFS = Object.freeze({
+  material: Object.freeze(['purchase_order_item']),
+  hold: Object.freeze(['itp_point']),
+  resource: Object.freeze(['asset', 'team', 'company']),
+  access: Object.freeze([]),
+});
+const REQUIRED_REF = new Set(['material', 'hold']);
+// Existence and label of the record a constraint names, both scoped to the site.
+const REF_SOURCES = Object.freeze({
+  purchase_order_item: Object.freeze({
+    select: `i.id AS id, p.po_no || ' \u00b7 ' || COALESCE(i.material_no || ' \u00b7 ', '') || i.description AS label`,
+    from: 'purchase_order_items i JOIN purchase_orders p ON p.id = i.purchase_order_id',
+    site: 'p.site_id', id: 'i.id',
+  }),
+  itp_point: Object.freeze({
+    select: `id, code || ' \u00b7 ' || title AS label`, from: 'itp_points', site: 'site_id', id: 'id',
+  }),
+  asset: Object.freeze({
+    select: `id, tag || ' \u00b7 ' || name AS label`, from: 'assets', site: 'site_id', id: 'id',
+  }),
+  team: Object.freeze({ select: 'id, name AS label', from: 'registry_teams', site: 'site_id', id: 'id' }),
+  company: Object.freeze({ select: 'id, name AS label', from: 'registry_companies', site: 'site_id', id: 'id' }),
+});
+// Resolved label of the record a constraint names, read at the moment that
+// matters (live read, or publication for the frozen copy).
+async function referenceLabel(db, siteId, refKind, refId) {
+  if (!refKind || !refId) return null;
+  const source = REF_SOURCES[refKind];
+  if (!source) return null;
+  const rows = await db.all(`SELECT ${source.select} FROM ${source.from}
+    WHERE ${source.site} = ? AND ${source.id} = ?`, siteId, refId);
+  return rows[0]?.label ?? null;
+}
+// A reference label is data of its source module: a member without that module
+// must not read it, even when the label was frozen in a published snapshot.
+const REF_MODULES = Object.freeze({
+  purchase_order_item: 'logistics', itp_point: 'quality',
+  team: 'registry', company: 'registry',
+});
+async function allowedReferenceKinds(db, siteId, user) {
+  const allowed = new Map();
+  for (const [refKind, module] of Object.entries(REF_MODULES)) {
+    allowed.set(refKind, user ? await moduleAllowed(db, siteId, user, module) : true);
+  }
+  return allowed;
+}
+// The constraint content kept in the append-only event trail, so a removed
+// constraint is not lost when its live row is deleted.
+const constraintEventNote = row => JSON.stringify({
+  constraint_id: row.id ?? row.constraint_id ?? null, kind: row.kind, ref_kind: row.ref_kind ?? null,
+  ref_id: row.ref_id ?? null, label: row.label ?? null, note: row.note ?? null,
+});
 export const CONFIRMATION_FORMS = Object.freeze(['structured_confirmation', 'diary_entry', 'attachment']);
 export const OUTCOMES = Object.freeze(['mantenuto', 'mancato', 'annullato']);
 export const STATUSES = Object.freeze(['proposto', 'preso', 'mantenuto', 'mancato', 'annullato']);
@@ -248,6 +307,13 @@ function weekKey(value) {
   return week;
 }
 
+// The planning week of a request: the ISO week (Monday first) read on the site's
+// own calendar. An instant belongs to the local week of the site, so the same
+// instant can open a different week in Rome and in London.
+export function planningWeekStart(instant, timeZone) {
+  return mondayOf(calendarDateFormatter(timeZone)(instant));
+}
+
 // The coordinator proposes a commitment for one task of the site. The task
 // belongs to the same site: a task of another site, even with double
 // membership, is not linkable and leaves no aggregate effect.
@@ -281,6 +347,17 @@ export async function createCommitment(db, siteId, input, user) {
     const now = new Date().toISOString();
     const id = randomUUID();
     const site = await calendar(tx, siteId);
+    // The horizon is explicit: the promised day belongs to the planning week of
+    // the request, the one the caller declares or the local week containing the
+    // request. Recording stays at the instant of the write, never backdated.
+    const planningWeek = input.week_start == null ? null : weekKey(input.week_start);
+    if (promisedDay !== null) {
+      const week = planningWeek ?? planningWeekStart(new Date(), site.time_zone);
+      if (promisedDay < week || promisedDay >= addDays(week, 7)) {
+        fail(422, `promised_day must fall in the planning week ${week} to ${addDays(week, 6)} (${site.time_zone}).`,
+          'COMMITMENT_OUTSIDE_HORIZON');
+      }
+    }
     await tx.run(`INSERT INTO weekly_commitments
       (id, site_id, task_id, proposed_by_id, recorded_by_id, responsible_kind, responsible_name,
        result, criterion, promised_day, promised_time_zone, promised_day_cutoff,
@@ -554,6 +631,23 @@ export async function publishWeek(db, siteId, weekStart, input, user) {
       commitment.responsible_kind, commitment.responsible_name, commitment.result, commitment.criterion,
       commitment.confirmation_form, commitment.promised_day, commitment.taken_at);
     }
+    // The constraints of the cohort freeze with it: a published week reads its
+    // frozen copy, never the live row that may have moved on since.
+    const frozen = await tx.all(`SELECT c.* FROM weekly_commitment_constraints c
+      JOIN weekly_commitment_snapshot_items i ON i.commitment_id = c.commitment_id AND i.snapshot_id = ?
+      WHERE c.site_id = ? ORDER BY c.created_at, c.id`, snapshotId, siteId);
+    for (const constraint of frozen) {
+      // The resolved reference label is frozen with the row: later edits or
+      // removals of the referenced record must not rewrite the published week.
+      const refLabel = await referenceLabel(tx, siteId, constraint.ref_kind, constraint.ref_id);
+      await tx.run(`INSERT INTO weekly_commitment_snapshot_constraints
+        (id, snapshot_id, site_id, commitment_id, constraint_id, kind, ref_kind, ref_id, label, ref_label,
+         note, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      randomUUID(), snapshotId, siteId, constraint.commitment_id, constraint.id, constraint.kind,
+      constraint.ref_kind, constraint.ref_id, constraint.label, refLabel, constraint.note, constraint.created_by,
+      constraint.created_at);
+    }
     await appendEvent(tx, {
       siteId, snapshotId, action: 'published', actorId: user.id, recordedById: user.id, at: now,
     });
@@ -695,6 +789,77 @@ function commitmentTaskFields(row) {
   };
 }
 
+// The WBS of the commitment is the one of its task: nothing is duplicated on
+// the promise, and a task without a WBS simply has none.
+function commitmentWbs(row) {
+  return { wbs: row?.task_wbs_id ? { id: row.task_wbs_id, code: row.task_wbs_code ?? null } : null };
+}
+
+const TASK_JOIN = `LEFT JOIN tasks t ON t.id = c.task_id AND t.site_id = c.site_id
+    LEFT JOIN project_structure p ON p.id = t.wbs_id AND p.site_id = c.site_id`;
+const TASK_COLUMNS = `c.*, t.title AS task_title, t.status AS task_status, t.company AS task_company,
+    t.wbs_id AS task_wbs_id, p.wbs_code AS task_wbs_code`;
+
+// Reads the constraints of several commitments. A commitment that is part of a
+// published week shows its frozen copy from the snapshot; what was added after
+// the publication follows it, marked as not frozen.
+async function constraintsByCommitment(db, siteId, commitmentIds, user = null) {
+  const result = new Map(commitmentIds.map(id => [id, []]));
+  if (!commitmentIds.length) return result;
+  const ids = commitmentIds.map(() => '?').join(', ');
+  const live = await db.all(`SELECT * FROM weekly_commitment_constraints
+    WHERE site_id = ? AND commitment_id IN (${ids}) ORDER BY created_at, id`, siteId, ...commitmentIds);
+  const frozen = await db.all(`SELECT * FROM weekly_commitment_snapshot_constraints
+    WHERE site_id = ? AND commitment_id IN (${ids}) ORDER BY created_at, id`, siteId, ...commitmentIds);
+  const allowed = await allowedReferenceKinds(db, siteId, user);
+  const labels = new Map();
+  for (const refKind of Object.keys(REF_SOURCES)) {
+    // Frozen rows carry the label resolved at publication; only live rows are
+    // resolved against the current reference tables. A source module the member
+    // cannot read is not looked up at all.
+    if (allowed.get(refKind) === false) continue;
+    const wanted = [...new Set(live
+      .filter(row => row.ref_kind === refKind && row.ref_id).map(row => row.ref_id))];
+    if (!wanted.length) continue;
+    const source = REF_SOURCES[refKind];
+    const rows = await db.all(`SELECT ${source.select} FROM ${source.from}
+      WHERE ${source.site} = ? AND ${source.id} IN (${wanted.map(() => '?').join(', ')})`, siteId, ...wanted);
+    for (const row of rows) labels.set(`${refKind}:${row.id}`, row.label);
+  }
+  const frozenIds = new Set();
+  for (const row of frozen) {
+    const item = publicConstraint(row, true, labels, allowed);
+    frozenIds.add(item.id);
+    result.get(row.commitment_id)?.push(item);
+  }
+  for (const row of live) {
+    if (frozenIds.has(row.id)) continue;
+    result.get(row.commitment_id)?.push(publicConstraint(row, false, labels, allowed));
+  }
+  return result;
+}
+
+function publicConstraint(row, frozen, refLabels, allowed) {
+  const id = frozen ? row.constraint_id : row.id;
+  const readable = !allowed || allowed.get(row.ref_kind) !== false;
+  const refLabel = !readable ? null : frozen ? (row.ref_label ?? null)
+    : (row.ref_kind && row.ref_id ? (refLabels.get(`${row.ref_kind}:${row.ref_id}`) ?? null) : null);
+  return {
+    id,
+    commitment_id: row.commitment_id,
+    kind: row.kind,
+    ref_kind: row.ref_kind ?? null,
+    ref_id: row.ref_id ?? null,
+    label: row.label ?? null,
+    ref_label: refLabel,
+    display_label: row.label ?? refLabel,
+    note: row.note ?? null,
+    created_by: row.created_by,
+    created_at: row.created_at,
+    frozen,
+  };
+}
+
 function publicCommitmentWithTask(row, site) {
   const commitment = publicCommitment(row);
   if (row.promised_day) {
@@ -703,7 +868,7 @@ function publicCommitmentWithTask(row, site) {
       cutoff: row.promised_day_cutoff || site.day_cutoff_time,
     });
   }
-  return { ...commitment, ...commitmentTaskFields(row) };
+  return { ...commitment, ...commitmentTaskFields(row), ...commitmentWbs(row) };
 }
 
 // The list keeps the proposals without a promised day: they have no day to
@@ -724,13 +889,14 @@ export async function listCommitments(db, siteId, input, user) {
     conditions.push('c.status = ?');
     values.push(filters.status);
   }
-  const rows = await db.all(`SELECT c.*, t.title AS task_title, t.status AS task_status, t.company AS task_company
+  const rows = await db.all(`SELECT ${TASK_COLUMNS}
     FROM weekly_commitments c
-    LEFT JOIN tasks t ON t.id = c.task_id AND t.site_id = c.site_id
+    ${TASK_JOIN}
     WHERE ${conditions.join(' AND ')}
     ORDER BY c.promised_day IS NULL, c.promised_day, c.created_at, c.id
     LIMIT ?`, ...values, filters.limit);
-  return rows.map(row => publicCommitmentWithTask(row, site));
+  const constraints = await constraintsByCommitment(db, siteId, rows.map(row => row.id), user);
+  return rows.map(row => ({ ...publicCommitmentWithTask(row, site), constraints: constraints.get(row.id) ?? [] }));
 }
 
 function publicCommitmentEvent(row) {
@@ -748,22 +914,138 @@ function publicCommitmentEvent(row) {
   };
 }
 
-// The detail adds the task fields (joined inside the site perimeter), the
-// deadline of the promised day (when there is one) and the append-only
-// events, ordered by instant then id.
+// The detail adds the task fields (joined inside the site perimeter), the WBS
+// of the task, the constraints (frozen ones from the published week), the
+// deadline of the promised day (when there is one) and the append-only events,
+// ordered by instant then id.
 export async function getCommitment(db, siteId, commitmentId, user) {
   siteId = validId(siteId, 'site_id');
   commitmentId = validId(commitmentId, 'commitment_id');
   await requireRole(db, siteId, user);
   await requireModule(db, siteId, user, MODULE);
-  const row = await db.get(`SELECT c.*, t.title AS task_title, t.status AS task_status, t.company AS task_company
+  const row = await db.get(`SELECT ${TASK_COLUMNS}
     FROM weekly_commitments c
-    LEFT JOIN tasks t ON t.id = c.task_id AND t.site_id = c.site_id
+    ${TASK_JOIN}
     WHERE c.id = ? AND c.site_id = ?`, commitmentId, siteId);
   if (!row) notFound();
   const site = await calendar(db, siteId);
   const commitment = publicCommitmentWithTask(row, site);
   const events = await db.all('SELECT * FROM weekly_commitment_events WHERE commitment_id = ? AND site_id = ? ORDER BY at, id', commitmentId, siteId);
   commitment.events = events.map(publicCommitmentEvent);
+  commitment.constraints = (await constraintsByCommitment(db, siteId, [commitmentId], user)).get(commitmentId) ?? [];
   return commitment;
+}
+
+// ---------------------------------------------------------------------------
+// Constraints (F-12a): the preconditions of a promise. Reading is gated like
+// the other reads of the module; adding and removing are gated like proposing.
+// ---------------------------------------------------------------------------
+
+const constraintNotFound = () => fail(404, 'Constraint not found.', 'CONSTRAINT_NOT_FOUND');
+
+export async function listCommitmentConstraints(db, siteId, commitmentId, user) {
+  siteId = validId(siteId, 'site_id');
+  commitmentId = validId(commitmentId, 'commitment_id');
+  await requireRole(db, siteId, user);
+  await requireModule(db, siteId, user, MODULE);
+  await loadCommitment(db, siteId, commitmentId);
+  return (await constraintsByCommitment(db, siteId, [commitmentId], user)).get(commitmentId) ?? [];
+}
+
+// Adds one constraint to a commitment of the site. A reference must name a
+// record of the same site: a record of another site is not linkable.
+export async function addCommitmentConstraint(db, siteId, commitmentId, input, user) {
+  object(input);
+  siteId = validId(siteId, 'site_id');
+  commitmentId = validId(commitmentId, 'commitment_id');
+  const kind = text(input.kind, 'kind', { required: true, max: 20 });
+  if (!CONSTRAINT_KINDS.includes(kind)) {
+    fail(400, 'kind must be material, access, hold or resource.', 'VALIDATION_ERROR');
+  }
+  const refKind = text(input.ref_kind, 'ref_kind', { max: 40 });
+  const refId = input.ref_id == null ? null : validId(input.ref_id, 'ref_id');
+  const label = text(input.label, 'label', { max: MAX_CONSTRAINT_LABEL });
+  const note = text(input.note, 'note', { max: MAX_CONSTRAINT_NOTE });
+  if ((refKind === null) !== (refId === null)) {
+    fail(400, 'ref_kind and ref_id must be provided together.', 'VALIDATION_ERROR');
+  }
+  if (refKind !== null && !CONSTRAINT_REFS[kind].includes(refKind)) {
+    fail(400, `A ${kind} constraint cannot name a ${refKind}.`, 'VALIDATION_ERROR');
+  }
+  if (REQUIRED_REF.has(kind) && refId === null) {
+    fail(400, `A ${kind} constraint must name its ${CONSTRAINT_REFS[kind][0]}.`, 'VALIDATION_ERROR');
+  }
+  if (refId === null && label === null) {
+    fail(400, 'A constraint needs a reference or a label.', 'VALIDATION_ERROR');
+  }
+  return transact(db, async tx => {
+    await requireRole(tx, siteId, user, PROPOSE_ROLES);
+    await requireModule(tx, siteId, user, MODULE);
+    await loadCommitment(tx, siteId, commitmentId);
+    // Shares the site lock with publication: a constraint of a week being frozen
+    // either precedes the snapshot or is an addition, never in between.
+    await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+    if (refId !== null) {
+      const source = REF_SOURCES[refKind];
+      const found = await tx.get(`SELECT ${source.id} AS id FROM ${source.from}
+        WHERE ${source.site} = ? AND ${source.id} = ?`, siteId, refId);
+      if (!found) fail(404, 'The referenced record does not exist on this site.', 'CONSTRAINT_REF_NOT_FOUND');
+    }
+    const total = await tx.get(`SELECT count(*) AS total FROM weekly_commitment_constraints
+      WHERE site_id = ? AND commitment_id = ?`, siteId, commitmentId);
+    if (Number(total?.total ?? 0) >= MAX_CONSTRAINTS) {
+      fail(409, `A commitment takes at most ${MAX_CONSTRAINTS} constraints.`, 'CONSTRAINT_LIMIT_REACHED');
+    }
+    const duplicate = await tx.get(`SELECT id FROM weekly_commitment_constraints
+      WHERE commitment_id = ? AND kind = ? AND COALESCE(ref_kind, '') = ? AND COALESCE(ref_id, '') = ?
+        AND lower(COALESCE(label, '')) = lower(?)`,
+    commitmentId, kind, refKind ?? '', refId ?? '', label ?? '');
+    if (duplicate) fail(409, 'This constraint is already recorded.', 'CONSTRAINT_DUPLICATE');
+    const now = new Date().toISOString();
+    const id = randomUUID();
+    try {
+      await tx.run(`INSERT INTO weekly_commitment_constraints
+        (id, site_id, commitment_id, kind, ref_kind, ref_id, label, note, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, siteId, commitmentId, kind, refKind, refId, label, note, user.id, now);
+    } catch (error) {
+      if (tx.isUniqueViolation(error)) fail(409, 'This constraint is already recorded.', 'CONSTRAINT_DUPLICATE');
+      throw error;
+    }
+    await appendEvent(tx, {
+      siteId, commitmentId, action: 'constraint_added', actorId: user.id, recordedById: user.id, at: now,
+      reasonCode: kind, source: refKind === null ? null : `${refKind}:${refId}`,
+      reasonNote: constraintEventNote({ id, kind, ref_kind: refKind, ref_id: refId, label, note }),
+    });
+    const constraints = (await constraintsByCommitment(tx, siteId, [commitmentId], user)).get(commitmentId) ?? [];
+    return constraints.find(row => row.id === id);
+  });
+}
+
+// Removes a constraint that no published week froze. Once a snapshot contains
+// it, the frozen copy is the published plan and the live row is not removable.
+export async function removeCommitmentConstraint(db, siteId, id, user, commitmentId = null) {
+  siteId = validId(siteId, 'site_id');
+  id = validId(id, 'id');
+  if (commitmentId !== null) commitmentId = validId(commitmentId, 'commitment_id');
+  return transact(db, async tx => {
+    await requireRole(tx, siteId, user, PROPOSE_ROLES);
+    await requireModule(tx, siteId, user, MODULE);
+    await tx.run('UPDATE sites SET id = id WHERE id = ?', siteId);
+    const row = await tx.get('SELECT * FROM weekly_commitment_constraints WHERE id = ? AND site_id = ?', id, siteId);
+    if (!row || (commitmentId !== null && row.commitment_id !== commitmentId)) constraintNotFound();
+    const frozen = await tx.get(`SELECT snapshot_id FROM weekly_commitment_snapshot_constraints
+      WHERE site_id = ? AND constraint_id = ?`, siteId, id);
+    if (frozen) {
+      fail(409, 'A constraint frozen by a published week cannot be removed.', 'CONSTRAINT_FROZEN');
+    }
+    await tx.run('DELETE FROM weekly_commitment_constraints WHERE id = ? AND site_id = ?', id, siteId);
+    await appendEvent(tx, {
+      siteId, commitmentId: row.commitment_id, action: 'constraint_removed', actorId: user.id,
+      recordedById: user.id, at: new Date().toISOString(), reasonCode: row.kind,
+      source: row.ref_kind === null ? null : `${row.ref_kind}:${row.ref_id}`,
+      reasonNote: constraintEventNote(row),
+    });
+    return { id, commitment_id: row.commitment_id, removed: true };
+  });
 }
