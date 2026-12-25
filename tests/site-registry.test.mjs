@@ -63,7 +63,8 @@ for (const driver of ['sqlite', 'pg']) test(`site registry (${driver})`, async t
       checked(await send('companies', { role, method: 'POST', body: { name: 'Denied company', reason: 'Synthetic' } }), 403, 'FORBIDDEN');
     }
     checked(await send('people', { role: 'guest' }), 401);
-    checked(await send('people', { role: 'viewer', siteId: other.id }), 403, 'FORBIDDEN');
+    // No membership on the other site (F-22): the answer is the one for a site that does not exist.
+    checked(await send('people', { role: 'viewer', siteId: other.id }), 404, 'SITE_NOT_FOUND');
 
     for (const [path, sensitive] of [['people', { email: 'synthetic@example.invalid' }], ['companies', { taxId: 'SYNTHETIC' }],
       ['people', { employeeId: randomUUID() }]]) {

@@ -201,7 +201,9 @@ async function checkInstallation(t, { db, close }) {
     const sandboxRoom = await place('Sandbox room', sandbox.id);
     const demoRecord = await asset('SYN-DEMO', { siteId: sandbox.id });
     const ordinary = await asset('SYN-ORDINARY');
-    assertError(await install(ordinary.id, input, { role: 'viewer' }), 403, 'FORBIDDEN');
+    // The demo membership on the production site is outside the demo scope (F-22):
+    // the answer is the one for a site that does not exist.
+    assertError(await install(ordinary.id, input, { role: 'viewer' }), 404, 'SITE_NOT_FOUND');
     assert.equal((await detail(ordinary.id)).status, 'planned');
     assert.equal((await install(demoRecord.id, { ...input, placeId: sandboxRoom.id }, { role: 'viewer' })).status, 200);
   });

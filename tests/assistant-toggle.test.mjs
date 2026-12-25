@@ -72,8 +72,9 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
         assertError(await chat(site.id, role, []), 409, 'ASSISTANT_DISABLED');
       }
       assert.equal(fetchImpl.mock.callCount(), 0);
-      assertError(await get(siteB.id, 'editor'), 403, 'FORBIDDEN');
-      assertError(await chat(siteB.id, 'editor'), 403, 'FORBIDDEN');
+      // No membership on site B (F-22): the answer is the one for a site that does not exist.
+      assertError(await get(siteB.id, 'editor'), 404, 'SITE_NOT_FOUND');
+      assertError(await chat(siteB.id, 'editor'), 404, 'SITE_NOT_FOUND');
       await assert.rejects(() => db.run('UPDATE sites SET assistant_timeout_ms = 1000 WHERE id = ?', siteA.id), /check/i);
       await assert.rejects(() => db.run('UPDATE sites SET assistant_enabled = NULL WHERE id = ?', siteA.id), /not[- ]null/i);
     });

@@ -70,7 +70,8 @@ async function checkPlaces(t, { db, close }) {
     expectError(await collection({ parentId: randomUUID() }), 404, 'REFERENCE_NOT_FOUND');
     expectError(await collection({ parentId: foreign.id }), 422, 'CROSS_SITE_REFERENCE');
     expectError(await collection({ parentId: foreign.id }, 'viewer'), 404, 'REFERENCE_NOT_FOUND');
-    expectError(await collection({ siteId: other.id, q: 'Alpha' }, 'viewer'), 403, 'FORBIDDEN');
+    // No membership on the other site (F-22): the answer is the one for a site that does not exist.
+    expectError(await collection({ siteId: other.id, q: 'Alpha' }, 'viewer'), 404, 'SITE_NOT_FOUND');
   });
 
   await t.test('reparenting preserves the subtree and asset history, and replaying the PATCH adds no audit', async () => {
@@ -185,10 +186,12 @@ async function checkPlaces(t, { db, close }) {
     assert.equal(sandboxPlace.status, 201);
     assert.equal(sandboxPlace.body.site_id, sandbox.id);
     assert.deepEqual(ids(await list({ siteId: sandbox.id }, demo.role)), [sandboxPlace.body.id]);
-    expectError(await api('', { ...demo, method: 'POST', body: input }), 403, 'FORBIDDEN');
-    expectError(await api(`/${floor.id}`, { ...demo, method: 'PATCH', body: { parentId: building.id } }), 403, 'FORBIDDEN');
-    expectError(await api(`/${floor.id}/archive`, { ...demo, method: 'POST', body: {} }), 403, 'FORBIDDEN');
-    expectError(await collection({}, demo.role), 403, 'FORBIDDEN');
+    // The demo membership on the production site is outside the demo scope (F-22):
+    // the answer is the one for a site that does not exist.
+    expectError(await api('', { ...demo, method: 'POST', body: input }), 404, 'SITE_NOT_FOUND');
+    expectError(await api(`/${floor.id}`, { ...demo, method: 'PATCH', body: { parentId: building.id } }), 404, 'SITE_NOT_FOUND');
+    expectError(await api(`/${floor.id}/archive`, { ...demo, method: 'POST', body: {} }), 404, 'SITE_NOT_FOUND');
+    expectError(await collection({}, demo.role), 404, 'SITE_NOT_FOUND');
   });
 }
 

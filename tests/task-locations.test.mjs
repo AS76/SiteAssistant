@@ -224,9 +224,11 @@ async function checkTaskLocations(t, { db, close }) {
     await db.run("UPDATE site_members SET role = 'demo_user' WHERE site_id = ? AND user_id = ?", site.id, demo.id);
     await db.run("INSERT INTO site_members VALUES (?, ?, 'demo_user')", sandbox.id, demo.id);
     const sandboxTask = await createTask(db, { ...data, siteId: sandbox.id, wbsId: null });
-    assertError(await set(ordinary.id, { placeId: room.id }, { role: 'viewer' }), 403, 'FORBIDDEN');
-    assertError(await post({ placeId: room.id }, { role: 'viewer' }), 403, 'FORBIDDEN');
-    assertError(await location(ordinary.id, { role: 'viewer' }), 403, 'FORBIDDEN');
+    // The demo membership on the production site is outside the demo scope (F-22):
+    // the answer is the one for a site that does not exist.
+    assertError(await set(ordinary.id, { placeId: room.id }, { role: 'viewer' }), 404, 'SITE_NOT_FOUND');
+    assertError(await post({ placeId: room.id }, { role: 'viewer' }), 404, 'SITE_NOT_FOUND');
+    assertError(await location(ordinary.id, { role: 'viewer' }), 404, 'SITE_NOT_FOUND');
     const saved = await set(sandboxTask.id, { placeId: sandboxRoom.id }, { role: 'viewer' });
     assert.equal(saved.status, 200);
     assert.equal((await unlink(sandboxTask.id, saved.body.id, { role: 'viewer' })).status, 204);

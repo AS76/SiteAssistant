@@ -210,8 +210,10 @@ async function checkWriteContract(t, { db, close }) {
     await db.run('UPDATE users SET demo_sandbox = TRUE WHERE id = ?', users.viewer.id);
     await db.run("UPDATE site_members SET role = 'demo_user' WHERE site_id = ? AND user_id = ?", site.id, users.viewer.id);
     await db.run("INSERT INTO site_members VALUES (?, ?, 'demo_user')", sandbox.id, users.viewer.id);
-    expectError(await create(inputFor('SYN-DEMO'), { role: 'viewer', key: randomUUID() }), 403, 'FORBIDDEN');
-    expectError(await edit(id, update, { role: 'viewer', key: randomUUID() }), 403, 'FORBIDDEN');
+    // The demo membership on the production site is outside the demo scope (F-22):
+    // the answer is the one for a site that does not exist.
+    expectError(await create(inputFor('SYN-DEMO'), { role: 'viewer', key: randomUUID() }), 404, 'SITE_NOT_FOUND');
+    expectError(await edit(id, update, { role: 'viewer', key: randomUUID() }), 404, 'SITE_NOT_FOUND');
     assert.equal((await create(inputFor('SYN-DEMO', { siteId: sandbox.id }), { role: 'viewer', key: randomUUID() })).status, 201);
     assert.equal((await detail(id)).revision, 2);
     assert.equal((await audit(id)).length, 2);

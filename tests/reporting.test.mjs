@@ -164,8 +164,9 @@ test('reporting gates the entire aggregate by assigned sites and explicit global
     assert.equal((await request(path, { method, cookie: cookies.owner })).status, 404);
   }
   assert.equal((await request('/api/reporting/export', { cookie: cookies.owner })).status, 404);
+  // No membership on site B (F-22): the answer is the one for a site that does not exist.
   for (const other of [`/api/report?site_id=${siteB.id}`, `/api/sites/${siteB.id}/evidence-export`]) {
-    assert.equal((await request(other, { cookie: cookies.viewer })).status, 403);
+    assert.equal((await request(other, { cookie: cookies.viewer })).status, 404);
   }
 
   await db.run('INSERT INTO site_members (site_id, user_id, role) VALUES (?, ?, ?)', siteB.id, users.viewer.id, 'viewer');

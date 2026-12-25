@@ -197,7 +197,8 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
     for (const role of ['verifier', 'viewer']) {
       t.assert.deepStrictEqual(outcome(await post(input, role)), [403, 'FORBIDDEN']);
     }
-    t.assert.deepStrictEqual(outcome(await post(foreign.input)), [403, 'FORBIDDEN']);
+    // No membership on the foreign site (F-22): the answer is the one for a site that does not exist.
+    t.assert.deepStrictEqual(outcome(await post(foreign.input)), [404, 'SITE_NOT_FOUND']);
     t.assert.deepStrictEqual(outcome(await post({ ...input, inspectionId: foreign.inspection.id })),
       [404, 'INSPECTION_NOT_FOUND']);
     t.assert.deepStrictEqual(outcome(await list({ ...input, inspectionId: foreign.inspection.id })),
@@ -222,8 +223,9 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
     t.assert.deepStrictEqual(await effects(foreign.site.id), otherBefore);
     const created = await post(foreign.input, 'owner');
     t.assert.strictEqual(created.status, 201);
-    t.assert.deepStrictEqual(outcome(await list(foreign.input)), [403, 'FORBIDDEN']);
-    t.assert.deepStrictEqual(outcome(await detail(created.body.id)), [403, 'FORBIDDEN']);
+    // No membership on the foreign site (F-22): the answer is the one for a site that does not exist.
+    t.assert.deepStrictEqual(outcome(await list(foreign.input)), [404, 'SITE_NOT_FOUND']);
+    t.assert.deepStrictEqual(outcome(await detail(created.body.id)), [404, 'SITE_NOT_FOUND']);
     const localFinding = await post(input);
     t.assert.strictEqual(localFinding.status, 201);
     t.assert.deepStrictEqual(outcome(await list(input, 'viewer')), [403, 'FORBIDDEN']);
@@ -463,7 +465,8 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
     const foreignFinding = await post(foreign.input, 'owner');
     t.assert.strictEqual(foreignFinding.status, 201);
     const foreignBefore = await effects(foreign.input.siteId);
-    t.assert.deepStrictEqual(outcome(await patch(foreignFinding.body.id, correction)), [403, 'FORBIDDEN']);
+    // No membership on the foreign site (F-22): the answer is the one for a site that does not exist.
+    t.assert.deepStrictEqual(outcome(await patch(foreignFinding.body.id, correction)), [404, 'SITE_NOT_FOUND']);
     t.assert.deepStrictEqual(await effects(foreign.input.siteId), foreignBefore);
   });
 
@@ -581,7 +584,8 @@ for (const driver of ['sqlite', 'pg']) test(`Inspection findings ${driver === 'p
     t.assert.deepStrictEqual(ordered, [...ordered].sort());
 
     t.assert.deepStrictEqual(outcome(await history(id, 'viewer')), [403, 'FORBIDDEN']);
-    t.assert.deepStrictEqual(outcome(await history(foreign.body.id)), [403, 'FORBIDDEN']);
+    // No membership on the foreign site (F-22): the answer is the one for a site that does not exist.
+    t.assert.deepStrictEqual(outcome(await history(foreign.body.id)), [404, 'SITE_NOT_FOUND']);
     t.assert.deepStrictEqual(outcome(await history(id, 'anonymous')), [401, 'AUTH_REQUIRED']);
     t.assert.deepStrictEqual(outcome(await history('invalid')), [400, 'VALIDATION_ERROR']);
     t.assert.deepStrictEqual(outcome(await history(randomUUID())), [404, 'FINDING_NOT_FOUND']);

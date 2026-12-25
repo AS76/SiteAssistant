@@ -287,7 +287,9 @@ for (const driver of ['sqlite', 'pg']) {
     const attachment = await getAttachment(db, attached.body.id, users.viewer, storage);
     assert.deepEqual(await streamBytes(attachment.stream), fileContent);
     const unrelated = await createSite(db, { code: 'SYN-OTHER', name: 'Synthetic other site' });
-    await assert.rejects(() => getAttachment(db, attached.body.id, { id: randomUUID() }, storage), { status: 403 });
+    // No membership on the site (F-22): the answer is the one for a site that does not exist.
+    await assert.rejects(() => getAttachment(db, attached.body.id, { id: randomUUID() }, storage),
+      { status: 404, code: 'SITE_NOT_FOUND' });
     assert.notEqual(unrelated.id, site.id);
 
     const exportPath = `/api/sites/${site.id}/evidence-export`;

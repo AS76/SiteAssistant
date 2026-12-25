@@ -182,9 +182,9 @@ test('inspection template HTTP catalogue', async t => {
     assert.equal(response.body.jurisdiction, 'UK');
   });
 
-  await t.test('an existing site without membership gives 403', async () => {
+  await t.test('an existing site without membership gives 404', async () => {
     const other = await createSite(db, { code: randomUUID(), name: 'Synthetic unrelated site' });
-    error(await get(`${path}?siteId=${other.id}`), 403, 'FORBIDDEN');
+    error(await get(`${path}?siteId=${other.id}`), 404, 'SITE_NOT_FOUND');
   });
 
   await t.test('an unknown site gives 404', async () => {
@@ -218,11 +218,14 @@ test('inspection template HTTP catalogue', async t => {
     await db.run('UPDATE users SET demo_sandbox = TRUE WHERE id = ?', demo.id);
     await db.run("UPDATE site_members SET role = 'demo_user' WHERE site_id = ? AND user_id = ?", sites.IT.id, demo.id);
     const sandboxUrl = `${path}?siteId=${sandbox.id}`;
-    error(await get(sandboxUrl, 'viewer'), 403, 'FORBIDDEN');
+    // No membership on the sandbox yet (F-22): the answer is the one for a site that does not exist.
+    error(await get(sandboxUrl, 'viewer'), 404, 'SITE_NOT_FOUND');
     await db.run("INSERT INTO site_members VALUES (?, ?, 'demo_user')", sandbox.id, demo.id);
     const response = await get(sandboxUrl, 'viewer');
     assert.equal(response.status, 200);
     assert.equal(response.body.jurisdiction, 'IT');
-    error(await get(`${path}?siteId=${sites.IT.id}`, 'viewer'), 403, 'FORBIDDEN');
+    // The demo membership on the production site is outside the demo scope (F-22):
+    // the answer is the one for a site that does not exist.
+    error(await get(`${path}?siteId=${sites.IT.id}`, 'viewer'), 404, 'SITE_NOT_FOUND');
   });
 });
