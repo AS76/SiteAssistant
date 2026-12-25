@@ -3,7 +3,7 @@ title: Checklist privacy per la messa in esercizio
 description: Metodo verificabile per installare SiteAssistant con dati reali, distinguendo controlli attuali, configurazioni e lacune.
 ---
 
-> **Non è un attestato.** Questa checklist è una traccia di verifica per l'organizzazione che gestisce l'installazione. Non certifica la conformità alla legge. La demo ospitata è stata ritirata e il progetto non offre un ambiente pubblico di valutazione: non caricare dati personali o contrattuali reali in un'eventuale installazione di valutazione separata.
+> **Non è un attestato.** Questa checklist è una traccia di verifica per l'organizzazione che gestisce l'installazione. Non certifica la conformità alla legge. Il progetto non promette né gestisce un ambiente pubblico per impostazione predefinita: una demo ospitata, se attiva presso un operatore, è gestita dall'operatore che la offre e accetta solo dati sintetici; non caricare dati personali o contrattuali reali.
 
 ## Come documentare la decisione
 
