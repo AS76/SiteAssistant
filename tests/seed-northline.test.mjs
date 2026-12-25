@@ -75,6 +75,24 @@ test('Northline dry-run plan reports both sites and all seeded table counts', ()
   assert.deepEqual(plan().sites.map(site => site.code), ['NL-IT-01', 'NL-UK-01']);
 });
 
+// F-11: a site account carries the name of the person registry_account_links
+// points at, so the register never shows an account named after someone else.
+// The assertion is on the link, not on a literal name: the workforce names of
+// PEOPLE stay free to change together with their accounts.
+test('every linked Northline account is named after the person it links to', () => {
+  const dataset = buildDataset();
+  const users = new Map(dataset.get('users').map(user => [user.id, user]));
+  const people = new Map(dataset.get('registry_people').map(person => [person.id, person]));
+  const links = dataset.get('registry_account_links');
+  assert.equal(links.length, 6);
+  for (const link of links) {
+    const account = users.get(link.account_id);
+    const person = people.get(link.person_id);
+    assert.ok(account && person, `link ${link.id} resolves to an account and a person`);
+    assert.equal(account.name, person.name, `${account.email} is named after its linked person`);
+  }
+});
+
 test('Northline rows are coherent and reapply/reset preserve the five existing demo sites', t => withDemoEnvironment(async () => {
   const db = await wbsDatabase(t, 'sqlite');
   await provisionDemoFixture(db);
