@@ -31,7 +31,7 @@ Viste: **Richieste di ispezione (WIR)** e **Punti ITP**, hub **Assurance**. La r
 
 ## 6. Gestisci non conformità e rimanenze
 
-Viste: **Non conformità (NCR)** e **Rimanenze**, hub **Assurance**. Una NCR nasce bozza, riceve una risposta, viene accettata o respinta da chi ha la capacità `verify` e poi verificata e chiusa; una rimanenza bloccante in stato non terminale blocca rilascio e uso dell'area collegata. Dettagli: [Accettazione, verifica e chiusura](../../moduli/qualita/#accettazione-verifica-e-chiusura) e [Blocco di rilascio e uso dell'area](../../moduli/rimanenze/#blocco-di-rilascio-e-uso-dellarea).
+Viste: **Non conformità (NCR)** e **Elenco pendenze (Punch list)**, hub **Assurance**. Una NCR nasce bozza, riceve una risposta, viene accettata o respinta da chi ha la capacità `verify` e poi verificata e chiusa; una rimanenza bloccante in stato non terminale blocca rilascio e uso dell'area collegata. Dettagli: [Accettazione, verifica e chiusura](../../moduli/qualita/#accettazione-verifica-e-chiusura) e [Blocco di rilascio e uso dell'area](../../moduli/rimanenze/#blocco-di-rilascio-e-uso-dellarea).
 
 ## 7. Riconcilia le deviazioni
 

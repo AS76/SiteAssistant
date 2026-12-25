@@ -28,7 +28,7 @@ The primary focus is industrial automation and intralogistics, although some wor
 
 ## Hosted evaluation status
 
-The hosted demo has been retired. The project does not offer a public evaluation environment or a hosted service operated by the maintainer. SiteAssistant is not ready for production use. Do not submit real project information, confidential documents, personal or health records, contractual terms, or third-party credentials to an installation you do not control or operate.
+The project neither promises nor operates a public evaluation environment by default. A hosted demo, where one is made available, is operated by whoever makes it available and accepts only synthetic data. SiteAssistant is not ready for production use. Do not submit real project information, confidential documents, personal or health records, contractual terms, or third-party credentials to an installation you do not control or operate.
 
 ## Privacy roles
 

@@ -517,7 +517,7 @@ Il punto nasce `planned` e avanza con la sequenza `ready` → `verified` → `re
 
 Un `hold` non rilasciato, anche se `verified` o `rejected`, blocca le dichiarazioni di avanzamento e le ridichiarazioni sulla voce collegata con `409 ITP_HOLD_POINT_BLOCKING`; un `witness` non blocca mai. Gli eventi sono in sola aggiunta e portano autore, istante, nota e versione.
 
-## Rimanenze (punch list)
+## Elenco pendenze (Punch list)
 
 Le **rimanenze** (*punch list*) registrano lavori residui su un luogo o un asset del cantiere. Tutte le rotte richiedono il modulo `quality`. Leggono tutti i membri con il modulo; creano e modificano owner, editor e site manager. Verifica, chiusura, rifiuto e verifica fallita richiedono il permesso di verifica e una persona diversa da chi ha risolto la voce (`409 PUNCH_ITEM_RESOLVER_EXCLUDED`). Una voce di un altro cantiere risponde `404 PUNCH_ITEM_NOT_FOUND`.
 

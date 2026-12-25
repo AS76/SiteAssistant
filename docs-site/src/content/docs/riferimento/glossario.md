@@ -8,7 +8,7 @@ description: Terminologia italiana e inglese usata in SiteAssistant.
 | Cantiere | Site | Unità organizzativa che raccoglie attività e diario |
 | Attività | Task | Unità di lavoro con esecutore e verificatore distinti |
 | Tipo di attività | Task type | Classificazione dell'attività: ordinaria (predefinita) o correttiva |
-| Idoneità | Fitness | Certificazione di un dipendente: abilitazione, formazione o altro attestato |
+| Idoneità | Fitness & certifications | Certificazione di un dipendente: abilitazione, formazione o altro attestato |
 | HSE | HSE | Registro di near miss, infortuni e osservazioni di cantiere, senza dati sanitari |
 | Corrispondenza | Correspondence | Voce del registro delle comunicazioni formali del cantiere: RFI, istruzione, comunicazione, lettera o trasmittale |
 | NCR | NCR | Rapporto di non conformità del registro di qualità: registra una non conformità rispetto al requisito, con risposta, verifica della risoluzione e chiusura come fatti distinti |
