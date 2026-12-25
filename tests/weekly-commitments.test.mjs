@@ -102,7 +102,10 @@ for (const driver of ['sqlite', 'pg']) {
       headers,
       body: {
         promised_day: PROMISED, confirmation_form: 'structured_confirmation',
-        responsible_kind: 'crew', responsible_name: 'Example crew', ...extra,
+        responsible_kind: 'crew', responsible_name: 'Example crew',
+        // The fixed past week is the planning horizon of these fixtures: the
+        // promised day falls in it, so the taking stays admissible.
+        week_start: WEEK, ...extra,
       },
     });
     const outcome = (f, id, body, cookie = f.cookies.verifier, headers) =>
@@ -260,7 +263,7 @@ for (const driver of ['sqlite', 'pg']) {
         responsible_kind: 'crew', responsible_name: 'Proposal crew',
       }), 201);
       const row = checked(t, await takeRaw(f, created.id, {
-        promised_day: PROMISED, confirmation_form: 'structured_confirmation',
+        promised_day: PROMISED, confirmation_form: 'structured_confirmation', week_start: WEEK,
       }), 200);
       // The task's company must not replace the owner already fixed by the proposal.
       t.assert.strictEqual(row.responsible_kind, 'crew');
@@ -334,7 +337,7 @@ for (const driver of ['sqlite', 'pg']) {
       const created = checked(t, await propose(f, await f.task()), 201);
       const commitment = checked(t, await takeRaw(f, created.id, {
         promised_day: PROMISED, confirmation_form: 'attachment',
-        responsible_kind: 'crew', responsible_name: 'Example crew',
+        responsible_kind: 'crew', responsible_name: 'Example crew', week_start: WEEK,
       }), 200);
       checked(t, await outcome(f, commitment.id, {
         outcome: 'mantenuto', confirmed_by_id: f.users.owner.id, confirmed_at: CONFIRMED,
@@ -375,7 +378,7 @@ for (const driver of ['sqlite', 'pg']) {
       const created = checked(t, await propose(f, await f.task()), 201);
       const commitment = checked(t, await takeRaw(f, created.id, {
         promised_day: '2026-03-28', confirmation_form: 'structured_confirmation',
-        responsible_kind: 'crew', responsible_name: 'Example crew',
+        responsible_kind: 'crew', responsible_name: 'Example crew', week_start: weekOf('2026-03-28'),
       }), 200);
       // 03:15 local is after the opening of the day and cannot be kept.
       checked(t, await outcome(f, commitment.id, {
@@ -391,7 +394,7 @@ for (const driver of ['sqlite', 'pg']) {
       const created = checked(t, await propose(f, await f.task()), 201);
       const far = checked(t, await takeRaw(f, created.id, {
         promised_day: '2099-01-08', confirmation_form: 'structured_confirmation',
-        responsible_kind: 'crew', responsible_name: 'Example crew',
+        responsible_kind: 'crew', responsible_name: 'Example crew', week_start: weekOf('2099-01-08'),
       }), 200);
       checked(t, await outcome(f, far.id, {
         outcome: 'mantenuto', confirmed_by_id: f.users.owner.id,
@@ -441,7 +444,7 @@ for (const driver of ['sqlite', 'pg']) {
       const created = checked(t, await propose(f, await f.task()), 201);
       const takeAsOwner = () => takeRaw(f, created.id, {
         promised_day: PROMISED, confirmation_form: 'structured_confirmation',
-        responsible_kind: 'crew', responsible_name: 'Example crew',
+        responsible_kind: 'crew', responsible_name: 'Example crew', week_start: WEEK,
       }, f.cookies.owner);
       // The only owner is the taker and no verifier is a member: no
       // independent verification exists, so the promise cannot be taken.
@@ -546,7 +549,7 @@ for (const driver of ['sqlite', 'pg']) {
       await publishWeek(instrumented, f.site.id, WEEK, {}, f.users.owner);
       await takeCommitment(instrumented, f.site.id, commitment.id, {
         promised_day: PROMISED, confirmation_form: 'structured_confirmation',
-        responsible_kind: 'crew', responsible_name: 'Example crew',
+        responsible_kind: 'crew', responsible_name: 'Example crew', week_start: WEEK,
       }, f.users.editor);
       const cohort = trace.indexOf('cohort');
       const takeWrite = trace.indexOf('take-write');
@@ -757,6 +760,76 @@ for (const driver of ['sqlite', 'pg']) {
       // date to the planning week would fail whenever today is that Monday.
     });
 
+    await t.test('taking obeys the same planning horizon as proposing', async () => {
+      const f = await fixture('take horizon');
+      const taskId = await f.task();
+      // A declared week is the horizon of the taking, exactly as for a proposal.
+      const created = checked(t, await propose(f, taskId), 201);
+      const lastDay = shiftDay(WEEK, 6);
+      const inside = checked(t, await takeRaw(f, created.id, {
+        promised_day: lastDay, confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew', week_start: WEEK,
+      }), 200);
+      t.assert.equal(inside.promised_day, lastDay);
+      t.assert.equal(inside.status, 'preso');
+
+      // Outside that week the taking is refused and nothing is written: the
+      // proposal stays proposed, with no taker, no new version and no event.
+      const refused = checked(t, await propose(f, taskId), 201);
+      for (const promisedDay of [shiftDay(WEEK, 7), shiftDay(WEEK, -1)]) {
+        const body = {
+          promised_day: promisedDay, confirmation_form: 'structured_confirmation',
+          responsible_kind: 'crew', responsible_name: 'Example crew', week_start: WEEK,
+        };
+        checked(t, await takeRaw(f, refused.id, body), 422, 'COMMITMENT_OUTSIDE_HORIZON');
+      }
+      const stored = await db.get(`SELECT status, taken_by_id, taken_at, promised_day, version
+        FROM weekly_commitments WHERE id = ?`, refused.id);
+      t.assert.equal(stored.status, 'proposto');
+      t.assert.equal(stored.taken_by_id, null);
+      t.assert.equal(stored.taken_at, null);
+      t.assert.equal(stored.promised_day, null);
+      t.assert.equal(Number(stored.version), 1);
+      const events = await db.all(`SELECT action FROM weekly_commitment_events
+        WHERE commitment_id = ? ORDER BY at, id`, refused.id);
+      t.assert.deepEqual(events.map(row => row.action), ['proposed']);
+
+      // A week that is not a Monday is invalid input, refused before any write.
+      checked(t, await takeRaw(f, refused.id, {
+        promised_day: PROMISED, confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew', week_start: '2026-01-06',
+      }), 400, 'VALIDATION_ERROR');
+      const after = await db.get('SELECT status FROM weekly_commitments WHERE id = ?', refused.id);
+      t.assert.equal(after.status, 'proposto');
+
+      // Without a declared week the horizon is the local week of the site, on
+      // its own calendar: Rome and London each take their own current week.
+      for (const [label, timeZone] of [['rome', 'Europe/Rome'], ['london', 'Europe/London']]) {
+        const local = await fixture(`take horizon ${label}`, { time_zone: timeZone });
+        const week = planningWeekStart(new Date(), timeZone);
+        const proposal = checked(t, await propose(local, await local.task()), 201);
+        const taken = checked(t, await takeRaw(local, proposal.id, {
+          promised_day: week, confirmation_form: 'structured_confirmation',
+          responsible_kind: 'crew', responsible_name: 'Example crew',
+        }), 200);
+        t.assert.equal(taken.promised_day, week);
+        const other = checked(t, await propose(local, await local.task()), 201);
+        checked(t, await takeRaw(local, other.id, {
+          promised_day: shiftDay(week, 7), confirmation_form: 'structured_confirmation',
+          responsible_kind: 'crew', responsible_name: 'Example crew',
+        }), 422, 'COMMITMENT_OUTSIDE_HORIZON');
+      }
+
+      // The proposal is unchanged by the refused takings: the same promise is
+      // still takeable inside its own week.
+      const retaken = checked(t, await takeRaw(f, refused.id, {
+        promised_day: PROMISED, confirmation_form: 'structured_confirmation',
+        responsible_kind: 'crew', responsible_name: 'Example crew', week_start: WEEK,
+      }), 200);
+      t.assert.equal(retaken.status, 'preso');
+      t.assert.equal(retaken.promised_day, PROMISED);
+    });
+
     await t.test('constraints are added with labels, listed and removed', async () => {
       const f = await fixture('constraints');
       const refs = await records(db, f);
@@ -936,6 +1009,12 @@ function shiftDay(day, days) {
   const date = new Date(`${day}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
+}
+
+// The Monday of the week of a day, read on a fixed calendar so a fixture that
+// promises a day outside the current week can still declare its own horizon.
+function weekOf(day) {
+  return planningWeekStart(`${day}T12:00:00.000Z`, 'UTC');
 }
 
 // Records a constraint may name, all of the site of the fixture.

@@ -1316,15 +1316,16 @@ test('the api client sends slice B writes with snake_case bodies and Idempotency
 
   await api.takeCommitment('site-1', 'commitment-1', {
     promisedDay: '2026-01-08', confirmationForm: 'structured_confirmation',
-    takenById: 'user-2', result: 'R2', criterion: 'C2',
+    takenById: 'user-2', result: 'R2', criterion: 'C2', weekStart: '2026-01-05',
   }, 'key-take');
   call = calls.at(-1);
   assert.equal(call.url, 'https://api.example.invalid/api/sites/site-1/commitments/commitment-1/take');
   assert.equal(call.options.method, 'POST');
   assert.equal(call.options.headers['Idempotency-Key'], 'key-take');
+  // The planning week of the taking travels with it, snake_case on the wire.
   assert.deepEqual(JSON.parse(call.options.body), {
     promised_day: '2026-01-08', confirmation_form: 'structured_confirmation',
-    taken_by_id: 'user-2', result: 'R2', criterion: 'C2',
+    taken_by_id: 'user-2', result: 'R2', criterion: 'C2', week_start: '2026-01-05',
   });
   assert.equal('version' in JSON.parse(call.options.body), false);
 
@@ -1505,6 +1506,69 @@ test('the shell adds a constraint with the fields of the chosen kind and one key
   await assert.rejects(() => invalidUi.context.submitWeeklyForm(fakeForm({ kind: 'wbs', label: 'x' },
     { weeklyForm: 'constraint', commitment: 'commitment-1' })), /invalidData/);
   assert.deepEqual(invalidCalls, []);
+});
+
+test('the take submit declares the selected week as its planning horizon', async () => {
+  const calls = [];
+  const ui = lookaheadUi();
+  ui.context.freshApi.takeCommitment = async (...args) => {
+    calls.push(args);
+    return commitment({ status: 'preso' });
+  };
+  const takeForm = () => ({
+    dataset: { weeklyForm: 'take', commitment: 'commitment-1' },
+    elements: {
+      promised_day: { value: '2026-01-08' }, confirmation_form: { value: 'structured_confirmation' },
+      taken_by_id: { value: '' }, result: { value: '' }, criterion: { value: '' },
+      responsible_kind: { value: '' }, responsible_name: { value: '' },
+    },
+  });
+  const form = takeForm();
+  const row = await ui.context.submitWeeklyForm(form);
+  assert.equal(row.status, 'preso');
+  assert.equal(calls.length, 1);
+  // The selected lookahead week travels with the taking, as it does with the
+  // proposal: the server checks the promised day against that week.
+  assert.deepEqual(calls[0].slice(0, 2), ['site-1', 'commitment-1']);
+  assert.deepEqual({ ...calls[0][2] }, {
+    promisedDay: '2026-01-08', confirmationForm: 'structured_confirmation', weekStart: '2026-01-05',
+  });
+  const key = calls[0][3];
+  assert.match(key, /^[0-9a-f-]{36}$|^weekly-/);
+
+  // Walking to another week moves the declared horizon with the selection, and
+  // the same form instance keeps its key.
+  ui.context.lookaheadOffset = -1;
+  await ui.context.submitWeeklyForm(form);
+  assert.equal(calls[1][2].weekStart, '2025-12-29');
+  assert.equal(calls[1][3], key);
+
+  // A refusal on the horizon is not a conflict: it reaches the form, which
+  // shows the translated cause and keeps the values.
+  const refusedUi = lookaheadUi();
+  refusedUi.context.freshApi.takeCommitment = async () => {
+    throw Object.assign(new Error('promised_day must fall in the planning week 2026-01-05 to 2026-01-11 (UTC).'),
+      { status: 422, code: 'COMMITMENT_OUTSIDE_HORIZON' });
+  };
+  await assert.rejects(() => refusedUi.context.submitWeeklyForm(takeForm()), error => {
+    assert.equal(error.status, 422);
+    assert.equal(error.code, 'COMMITMENT_OUTSIDE_HORIZON');
+    assert.equal(weeklyErrorMessage(error, t), t('weeklyErrorCommitmentOutsideHorizon'));
+    return true;
+  });
+  assert.deepEqual(refusedUi.toasts, []);
+  const modal = refusedUi.modalCalls.at(-1);
+  assert.equal(modal, undefined, 'the refused taking writes nothing and opens no dialog');
+
+  // The shell reads the horizon from the selection in the take branch, and the
+  // take form carries the target where the refusal is shown.
+  const renderer = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
+    appSource.indexOf('function renderItp()'));
+  const takeBranch = renderer.slice(renderer.indexOf("if (kind === 'take')"),
+    renderer.indexOf("if (kind !== 'outcome')"));
+  assert.match(takeBranch, /input\.weekStart = lookaheadSelectedWeek\(\);/);
+  assert.match(weeklyTakeFormMarkup(commitment({ status: 'proposto' }), context({ role: 'editor', userId: 'user-1' })),
+    /class="form-error"/);
 });
 
 test('removing a constraint reloads the detail on a refusal and says what the server said', async () => {
@@ -1716,7 +1780,7 @@ test('409 WEEK_OUTCOMES_OPEN shows taken commitments to close and does not retry
 
 test('the service worker, browser allowlists and styles ship the lookahead module', () => {
   assert.match(swSource, /'\.\/weekly-commitments-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-145';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-146';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion >= 136, `cache version ${swVersion}`);
   assert.match(browserC03, /'weekly-commitments-ui\.mjs'/);
