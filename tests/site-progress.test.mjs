@@ -369,10 +369,11 @@ for (const driver of ['sqlite', 'pg']) test(`Site Progress ${driver}: snapshots,
     const missing = await request('/api/site-progress/invalid', { cookie: auth.cookies.viewer });
     t.assert.strictEqual(missing.status, 404); t.assert.strictEqual(missing.body.code, 'SITE_PROGRESS_ITEM_NOT_FOUND');
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, auth.users.viewer.id);
-    for (const path of [listPath, detailPath]) t.assert.strictEqual((await request(path, { cookie: auth.cookies.viewer })).status, 403);
+    // No membership (F-22): the answer is the one for a site that does not exist.
+    for (const path of [listPath, detailPath]) t.assert.strictEqual((await request(path, { cookie: auth.cookies.viewer })).status, 404);
     const other = await createSite(db, { code: randomUUID(), name: 'Synthetic unrelated site' });
-    const forbidden = await request(importPath, { method: 'POST', cookie: auth.cookies.owner, body: { site_id: other.id } });
-    t.assert.strictEqual(forbidden.status, 403); t.assert.strictEqual(forbidden.body.code, 'FORBIDDEN');
+    const unrelated = await request(importPath, { method: 'POST', cookie: auth.cookies.owner, body: { site_id: other.id } });
+    t.assert.strictEqual(unrelated.status, 404); t.assert.strictEqual(unrelated.body.code, 'SITE_NOT_FOUND');
     t.assert.strictEqual((await request(listPath, { method: 'PATCH', cookie: auth.cookies.owner, body: {} })).status, 404);
     t.assert.strictEqual((await request(detailPath, { method: 'PATCH', cookie: auth.cookies.owner, body: {} })).status, 400);
   });

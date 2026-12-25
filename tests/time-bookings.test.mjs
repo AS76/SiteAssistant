@@ -69,9 +69,10 @@ for (const driver of ['sqlite', 'pg']) test(`Time bookings ${driver}: writes, ag
     const f = await fixture(), row = (await post(f.input)).body;
     error(await post({ ...f.input, work_day_id: f.workDays[1] }, 'viewer'), 403, 'FORBIDDEN');
     error(await remove(row.id, 'viewer'), 403, 'FORBIDDEN');
-    error(await list(f.site.id, '', 'verifier'), 403, 'FORBIDDEN');
-    error(await post({ ...f.input, work_day_id: f.workDays[1] }, 'verifier'), 403, 'FORBIDDEN');
-    error(await remove(row.id, 'verifier'), 403, 'FORBIDDEN');
+    // The verifier has no membership on this site (F-22): the answer is the one for a site that does not exist.
+    error(await list(f.site.id, '', 'verifier'), 404, 'SITE_NOT_FOUND');
+    error(await post({ ...f.input, work_day_id: f.workDays[1] }, 'verifier'), 404, 'SITE_NOT_FOUND');
+    error(await remove(row.id, 'verifier'), 404, 'SITE_NOT_FOUND');
     for (const [path, options] of [
       [`/api/time-bookings?site_id=${f.site.id}`, {}],
       ['/api/time-bookings', { method: 'POST', body: f.input }],
@@ -158,7 +159,7 @@ for (const driver of ['sqlite', 'pg']) test(`Time bookings ${driver}: writes, ag
     t.assert.strictEqual((await detail()).body.booked_hours, 2.5);
     await remove(second.id);
     t.assert.strictEqual((await detail()).body.booked_hours, 0);
-    error(await api(`/api/site-progress/${f.items[0]}`, { cookie: auth.cookies.verifier }), 403, 'FORBIDDEN');
+    error(await api(`/api/site-progress/${f.items[0]}`, { cookie: auth.cookies.verifier }), 404, 'SITE_NOT_FOUND');
   });
 
   await t.test('progress list carries booked_hours for each item, matching the detail view', async t => {
@@ -177,6 +178,6 @@ for (const driver of ['sqlite', 'pg']) test(`Time bookings ${driver}: writes, ag
     t.assert.strictEqual(second.booked_hours, 20);
     const detail = await api(`/api/site-progress/${f.items[0]}`, { cookie: auth.cookies.viewer });
     t.assert.deepStrictEqual(detail.body, { ...first, steps: [] });
-    t.assert.strictEqual((await listProgress('verifier')).status, 403);
+    t.assert.strictEqual((await listProgress('verifier')).status, 404);
   });
 });

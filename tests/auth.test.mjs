@@ -547,8 +547,9 @@ test('site isolation covers lists, details, diary, creation and idempotency repl
   const hidden = await createTask(db, { siteId: other.id, title: 'Hidden task', executor: 'A', verifier: 'B' });
   t.assert.deepStrictEqual((await as('viewer', '/api/sites')).body.map(row => row.id), [site.id]);
   t.assert.deepStrictEqual((await as('viewer', '/api/tasks')).body.map(row => row.id), [task.id]);
+  // No membership on the other site (F-22): every answer is the one for a site that does not exist.
   for (const path of [`/api/sites/${other.id}`, `/api/tasks/${hidden.id}`, `/api/tasks?siteId=${other.id}`, `/api/diary?siteId=${other.id}`]) {
-    t.assert.strictEqual((await as('owner', path)).status, 403);
+    t.assert.strictEqual((await as('owner', path)).status, 404);
   }
   const input = { siteId: site.id, title: 'New task', executor: 'A', verifier: 'B', actor: 'forged' };
   for (const [path, body] of [['/api/tasks', input], ['/api/diary', { siteId: site.id, shift: 'day' }], ['/api/sites', { code: 'NEW', name: 'New' }]]) {
@@ -558,7 +559,7 @@ test('site isolation covers lists, details, diary, creation and idempotency repl
   t.assert.strictEqual((await as('editor', '/api/tasks', input, headers)).status, 201);
   t.assert.strictEqual((await as('verifier', '/api/tasks', input, headers)).status, 409);
   await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', site.id, users.editor.id);
-  t.assert.strictEqual((await as('editor', '/api/tasks', input, headers)).status, 403);
+  t.assert.strictEqual((await as('editor', '/api/tasks', input, headers)).status, 404);
   t.assert.strictEqual((await as('owner', '/api/diary', { siteId: site.id, shift: 'day' })).status, 201);
   t.assert.deepStrictEqual((await as('editor', '/api/diary')).body, []);
 });
@@ -668,7 +669,7 @@ test('assignable exposes only active writing members and no contact or credentia
   }
   t.assert.strictEqual((await as('viewer', confirmerPath)).status, 403);
   const other = await createSite(db, { code: 'UNASSIGNED', name: 'Other synthetic site' });
-  t.assert.strictEqual((await as('owner', `/api/sites/${other.id}/assignable`)).status, 403);
+  t.assert.strictEqual((await as('owner', `/api/sites/${other.id}/assignable`)).status, 404);
   for (const id of [randomUUID(), 'missing']) t.assert.strictEqual((await as('owner', `/api/sites/${id}/assignable`)).status, 404);
   await db.run('UPDATE users SET disabled_at = ? WHERE id = ?', new Date().toISOString(), users.verifier.id);
   t.assert.deepStrictEqual((await as('editor', path)).body, expected.slice(0, 2));
@@ -732,7 +733,7 @@ test('owners manage members, assignments validate site roles and constraints rej
   t.assert.strictEqual((await as('owner', path, { user_id: users.viewer.id, role: 'editor' })).status, 200);
   t.assert.strictEqual((await as('viewer', '/api/auth/me')).body.roles[0].role, 'editor');
   t.assert.strictEqual((await as('owner', path, { user_id: users.viewer.id, role: null })).status, 200);
-  t.assert.strictEqual((await as('viewer', `/api/tasks/${task.id}`)).status, 403);
+  t.assert.strictEqual((await as('viewer', `/api/tasks/${task.id}`)).status, 404);
   t.assert.strictEqual((await as('owner', path, { user_id: users.owner.id.toUpperCase(), role: null })).status, 400);
   t.assert.strictEqual((await as('owner', path, { user_id: 'invalid', role: 'viewer' })).status, 400);
   const input = { siteId: site.id, title: 'New', executor: 'A', verifier: 'B' };

@@ -225,9 +225,11 @@ for (const driver of ['sqlite', 'pg']) test(`Deviations ${driver}: import, refer
       t.assert.strictEqual(response.status, 404); t.assert.strictEqual(response.body.code, 'DEVIATION_NOT_FOUND');
     }
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, auth.users.viewer.id);
-    for (const path of [list, detailPath]) t.assert.strictEqual((await request(path, { cookie: auth.cookies.viewer })).status, 403);
+    // The membership is gone (F-22): the answer is the one for a site that does not exist.
+    for (const path of [list, detailPath]) t.assert.strictEqual((await request(path, { cookie: auth.cookies.viewer })).status, 404);
     const other = await createSite(db, { code: randomUUID(), name: 'Synthetic unrelated site' });
-    t.assert.strictEqual((await request(importing, { method: 'POST', cookie: auth.cookies.owner, body: { site_id: other.id } })).status, 403);
+    // No membership on the unrelated site (F-22): the answer is the one for a site that does not exist.
+    t.assert.strictEqual((await request(importing, { method: 'POST', cookie: auth.cookies.owner, body: { site_id: other.id } })).status, 404);
     for (const method of ['PATCH', 'DELETE']) for (const path of [list, detailPath]) {
       t.assert.strictEqual((await request(path, { method, cookie: auth.cookies.owner, body: {} })).status, 404);
     }

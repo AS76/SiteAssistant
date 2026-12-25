@@ -196,11 +196,11 @@ test('site role assignments and permission overrides', async t => {
   await t.test('a non-manager cannot escalate their own or another users privileges', async () => {
     await assert.rejects(
       assignRole(db, siteA, { user_id: editor.id, role: 'owner', valid_from: '2020-01-01' }, editor),
-      error => error.status === 403,
+      error => error.status === 404 && error.code === 'SITE_NOT_FOUND',
     );
     await assert.rejects(
       setOverride(db, siteA, { user_id: editor.id, permission: 'manage', effect: 'allow' }, editor),
-      error => error.status === 403,
+      error => error.status === 404 && error.code === 'SITE_NOT_FOUND',
     );
     assert.ok(!(await effectivePermissions(db, siteA, editor.id)).includes('manage'));
   });
@@ -334,7 +334,7 @@ test('approved role templates enforce S1 assignment and permission boundaries', 
     assert.deepEqual(await effectivePermissions(db, siteId, user.id), ['read']);
     await assert.rejects(
       setOverride(db, siteId, { user_id: user.id, permission: 'write', effect: 'allow' }, user),
-      error => error.status === 403,
+      error => error.status === 404 && error.code === 'SITE_NOT_FOUND',
     );
     await db.run("UPDATE role_templates SET allowed = FALSE WHERE role_key = 'viewer' AND action = 'read'");
     assert.deepEqual(await effectivePermissions(db, siteId, user.id), []);

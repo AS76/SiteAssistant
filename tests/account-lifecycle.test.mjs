@@ -1014,7 +1014,7 @@ test('a membership grant committed before the actor deactivation wins the actor 
   assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', actor.id), 0);
 });
 
-test('a disabled actor cannot grant a membership: setMember refuses with FORBIDDEN', async t => {
+test('a disabled actor cannot grant a membership: setMember refuses with SITE_NOT_FOUND', async t => {
   const db = await fixture(t);
   const actor = await createUser(db, { email: 'member-disabled-actor@example.invalid' });
   const coOwner = await createUser(db, { email: 'member-disabled-coowner@example.invalid' });
@@ -1023,8 +1023,9 @@ test('a disabled actor cannot grant a membership: setMember refuses with FORBIDD
   await addMember(db, site.id, actor.id, 'owner');
   await addMember(db, site.id, coOwner.id, 'owner');
   await deactivateAccount(db, actor.email);
+  // Deactivation removed the memberships, so the gate answers like for a site that does not exist (F-22).
   await t.assert.rejects(setMember(db, site.id, { user_id: target.id, role: 'editor' }, actor),
-    { status: 403, code: 'FORBIDDEN' });
+    { status: 404, code: 'SITE_NOT_FOUND' });
   assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', target.id), 0);
 });
 
@@ -1038,14 +1039,14 @@ test('a disabled actor cannot assign a role or store a permission override', asy
   await addMember(db, site.id, coOwner.id, 'owner');
   await deactivateAccount(db, actor.email);
   await t.assert.rejects(assignRole(db, site.id, { user_id: target.id, role: 'editor' }, actor),
-    { status: 403, code: 'FORBIDDEN' });
+    { status: 404, code: 'SITE_NOT_FOUND' });
   await t.assert.rejects(setOverride(db, site.id, { user_id: target.id, permission: 'tasks', effect: 'allow' }, actor),
-    { status: 403, code: 'FORBIDDEN' });
+    { status: 404, code: 'SITE_NOT_FOUND' });
   assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_role_assignments WHERE user_id = ?', target.id), 0);
   assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_permission_overrides WHERE user_id = ?', target.id), 0);
 });
 
-test('a disabled actor cannot change module access: saveModuleAccess refuses with FORBIDDEN', async t => {
+test('a disabled actor cannot change module access: saveModuleAccess refuses with SITE_NOT_FOUND', async t => {
   const db = await fixture(t);
   const actor = await createUser(db, { email: 'modules-disabled-actor@example.invalid' });
   const coOwner = await createUser(db, { email: 'modules-disabled-coowner@example.invalid' });
@@ -1056,7 +1057,7 @@ test('a disabled actor cannot change module access: saveModuleAccess refuses wit
   await deactivateAccount(db, actor.email);
   await t.assert.rejects(
     saveModuleAccess(db, { siteId: site.id, memberId: target.id, module: 'tasks', allowed: true }, actor),
-    { status: 403, code: 'FORBIDDEN' });
+    { status: 404, code: 'SITE_NOT_FOUND' });
   assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM member_module_access WHERE user_id = ?', target.id), 0);
 });
 
@@ -1070,9 +1071,9 @@ test('a disabled actor cannot update site settings or the module preset', async 
   const before = await db.get('SELECT time_zone, module_preset FROM sites WHERE id = ?', site.id);
   await deactivateAccount(db, actor.email);
   await t.assert.rejects(updateSite(db, site.id, { time_zone: 'Europe/London' }, actor),
-    { status: 403, code: 'FORBIDDEN' });
+    { status: 404, code: 'SITE_NOT_FOUND' });
   await t.assert.rejects(updateModulePreset(db, site.id, { preset: 'standard' }, actor),
-    { status: 403, code: 'FORBIDDEN' });
+    { status: 404, code: 'SITE_NOT_FOUND' });
   const after = await db.get('SELECT time_zone, module_preset FROM sites WHERE id = ?', site.id);
   assert.equal(after.time_zone, before.time_zone);
   assert.equal(after.module_preset, before.module_preset);
@@ -1147,8 +1148,9 @@ test('a membership grant is serialized on the global boundary on PostgreSQL: it 
     // The blocked grant rechecks after the deactivation commits and refuses:
     // no membership for the other user survives.
     assert.equal(settled[1].status, 'rejected');
-    assert.equal(settled[1].reason.code, 'FORBIDDEN');
-    assert.equal(settled[1].reason.status, 403);
+    // F-22: after the deactivation the actor has no visible membership → 404.
+    assert.equal(settled[1].reason.code, 'SITE_NOT_FOUND');
+    assert.equal(settled[1].reason.status, 404);
     assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', target.id), 0);
   });
 
@@ -1180,8 +1182,9 @@ test('a module-access grant is serialized on the global boundary on PostgreSQL: 
     assert.equal(settled[0].status, 'fulfilled');
     assert.equal(settled[0].value.changed, true);
     assert.equal(settled[1].status, 'rejected');
-    assert.equal(settled[1].reason.code, 'FORBIDDEN');
-    assert.equal(settled[1].reason.status, 403);
+    // F-22: after the deactivation the actor has no visible membership → 404.
+    assert.equal(settled[1].reason.code, 'SITE_NOT_FOUND');
+    assert.equal(settled[1].reason.status, 404);
     assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM member_module_access WHERE user_id = ?', target.id), 0);
   });
 
@@ -1310,7 +1313,7 @@ test('every competing authority mutation waits on the single global boundary and
           return { ...fixture, target };
         },
         mutation: fixture => () => setMember(peer, fixture.site.id, { user_id: fixture.target.id, role: 'editor' }, fixture.actor),
-        refuse: { code: 'FORBIDDEN', status: 403 },
+        refuse: { code: 'SITE_NOT_FOUND', status: 404 },
         verify: async ({ fixture }) => {
           assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_members WHERE user_id = ?', fixture.target.id), 0);
         },
@@ -1327,7 +1330,7 @@ test('every competing authority mutation waits on the single global boundary and
           return { ...fixture, target };
         },
         mutation: fixture => () => assignRole(peer, fixture.site.id, { user_id: fixture.target.id, role: 'editor' }, fixture.actor),
-        refuse: { code: 'FORBIDDEN', status: 403 },
+        refuse: { code: 'SITE_NOT_FOUND', status: 404 },
         verify: async ({ fixture }) => {
           assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_role_assignments WHERE user_id = ?', fixture.target.id), 0);
         },
@@ -1344,7 +1347,7 @@ test('every competing authority mutation waits on the single global boundary and
           return { ...fixture, target };
         },
         mutation: fixture => () => saveModuleAccess(peer, { siteId: fixture.site.id, memberId: fixture.target.id, module: 'tasks', allowed: true }, fixture.actor),
-        refuse: { code: 'FORBIDDEN', status: 403 },
+        refuse: { code: 'SITE_NOT_FOUND', status: 404 },
         verify: async ({ fixture }) => {
           assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM member_module_access WHERE user_id = ?', fixture.target.id), 0);
         },
@@ -1361,7 +1364,7 @@ test('every competing authority mutation waits on the single global boundary and
           return { ...fixture, target };
         },
         mutation: fixture => () => setOverride(peer, fixture.site.id, { user_id: fixture.target.id, permission: 'tasks', effect: 'allow' }, fixture.actor),
-        refuse: { code: 'FORBIDDEN', status: 403 },
+        refuse: { code: 'SITE_NOT_FOUND', status: 404 },
         verify: async ({ fixture }) => {
           assert.equal(await count(db, 'SELECT COUNT(*) AS total FROM site_permission_overrides WHERE user_id = ?', fixture.target.id), 0);
         },
@@ -1374,7 +1377,7 @@ test('every competing authority mutation waits on the single global boundary and
           siteCode: 'LC-LOOP-PRESET',
         }),
         mutation: fixture => () => updateModulePreset(peer, fixture.site.id, { preset: 'standard' }, fixture.actor),
-        refuse: { code: 'FORBIDDEN', status: 403 },
+        refuse: { code: 'SITE_NOT_FOUND', status: 404 },
         verify: async ({ fixture }) => {
           assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', fixture.site.id)).module_preset, 'minimal');
         },
@@ -1387,7 +1390,7 @@ test('every competing authority mutation waits on the single global boundary and
           siteCode: 'LC-LOOP-SETTINGS',
         }),
         mutation: fixture => () => updateSite(peer, fixture.site.id, { time_zone: 'Europe/London' }, fixture.actor),
-        refuse: { code: 'FORBIDDEN', status: 403 },
+        refuse: { code: 'SITE_NOT_FOUND', status: 404 },
         verify: async ({ fixture }) => {
           assert.notEqual((await db.get('SELECT time_zone FROM sites WHERE id = ?', fixture.site.id)).time_zone, 'Europe/London');
         },

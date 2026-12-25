@@ -147,8 +147,9 @@ for (const driver of ['sqlite', 'pg']) test(`C-01i WBS–place mappings (${drive
     expectError(await api(`/api/places?siteId=${site.id}&wbs_id=${foreignWbs.id}`), 422, 'CROSS_SITE_REFERENCE');
     expectError(await api(`/api/wbs?site_id=${site.id}&place_id=${foreignPlace.id}`), 422, 'CROSS_SITE_REFERENCE');
     assert.equal((await link(foreignWbs, foreignPlace)).status, 201);
+    // No membership on the foreign site (F-22): the answer is the one for a site that does not exist.
     for (const path of [fromWbs(foreignWbs.id), fromPlace(foreignPlace.id)]) {
-      expectError(await api(path, { role: 'viewer' }), 403, 'FORBIDDEN');
+      expectError(await api(path, { role: 'viewer' }), 404, 'SITE_NOT_FOUND');
     }
     assert.equal(Number((await db.get('SELECT COUNT(*) AS total FROM wbs_place_links WHERE site_id = ?', foreign.id)).total), 1);
     expectError(await api(fromWbs(randomUUID())), 404, 'WBS_NOT_FOUND');
@@ -309,10 +310,13 @@ for (const driver of ['sqlite', 'pg']) test(`C-01i WBS–place mappings (${drive
     assert.equal(saved.status, 201);
     assert.equal(saved.body.created_by, demo.id);
     expectError(await link(parallelNode, parallelRoom, {}, { key, role: 'editor' }), 409, 'IDEMPOTENCY_KEY_REUSED');
-    expectError(await link(parallelNode, parallelRoom, {}, { role: 'viewer' }), 403, 'FORBIDDEN');
+    // No membership on the second sandbox (F-22): the answer is the one for a site that does not exist.
+    expectError(await link(parallelNode, parallelRoom, {}, { role: 'viewer' }), 404, 'SITE_NOT_FOUND');
     expectError(await link(demoNode, parallelRoom, {}, { role: 'viewer' }), 404, 'REFERENCE_NOT_FOUND');
+    // The demo viewer has no visible membership on any of these sites (F-22):
+    // the answer is the one for a site that does not exist.
     for (const path of [fromWbs(first.id), fromPlace(roomB.id), fromWbs(parallelNode.id), fromPlace(parallelRoom.id)]) {
-      expectError(await api(path, { role: 'viewer' }), 403, 'FORBIDDEN');
+      expectError(await api(path, { role: 'viewer' }), 404, 'SITE_NOT_FOUND');
     }
     assert.equal((await unlink(demoNode, saved.body.id, { reason: 'Demo unlink' }, { role: 'viewer' })).status, 200);
   });

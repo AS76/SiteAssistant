@@ -115,14 +115,17 @@ for (const driver of ['sqlite', 'pg']) test(`Progress types ${driver}: weighted 
     t.assert.strictEqual((await createType(f.site.id, undefined, 'editor')).status, 403);
     const type = (await createType(f.site.id)).body;
     for (const role of ['viewer', 'verifier']) {
+      // The viewer is a member without the write role (403); the verifier has no
+      // membership in this site at all (F-22), so the answer is the one for a site
+      // that does not exist, before any role check.
+      const expected = role === 'viewer' ? 403 : 404;
       t.assert.strictEqual((await call(`/api/site-progress/${f.items[0]}/progress-type`,
-        { method: 'PATCH', body: { progress_type_id: type.id }, role })).status, 403);
+        { method: 'PATCH', body: { progress_type_id: type.id }, role })).status, expected);
       t.assert.strictEqual((await call(`/api/site-progress/${f.items[0]}/steps`,
-        { method: 'PUT', body: { steps: [{ step_id: type.steps[0].id, percent: 10 }] }, role })).status, 403);
+        { method: 'PUT', body: { steps: [{ step_id: type.steps[0].id, percent: 10 }] }, role })).status, expected);
     }
-    // The verifier has no membership in this site at all: 403 before the role check.
     const noMembership = await call(`/api/progress-types?site_id=${f.site.id}`, { role: 'verifier' });
-    t.assert.strictEqual(noMembership.status, 403);
+    t.assert.strictEqual(noMembership.status, 404);
   });
 
   await t.test('validation: weights, positions, cross-site types, foreign steps and percent range', async t => {

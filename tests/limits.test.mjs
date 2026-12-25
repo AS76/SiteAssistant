@@ -264,7 +264,8 @@ for (const driver of ['sqlite', 'pg']) test(`Pagination ${driver}: five lists, f
       t.assert.strictEqual(result.status, 400);
       t.assert.strictEqual(result.body.code, 'VALIDATION_ERROR');
     });
-    t.assert.strictEqual((await as(`/api/${spec.name}?site_id=${hidden.id}`)).status, 403);
+    // No membership on the hidden site (F-22): the answer is the one for a site that does not exist.
+    t.assert.strictEqual((await as(`/api/${spec.name}?site_id=${hidden.id}`)).status, 404);
     t.assert.strictEqual((await api(base)).status, 401);
   });
   for (const name of ['tasks', 'diary']) {

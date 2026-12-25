@@ -103,10 +103,13 @@ for (const [driver, engine] of [['sqlite', 'SQLite'], ['pg', 'PGlite']]) {
       await summary({ estimated_cost_usd: 0, requests: 0, unpriced_requests: 0, status: 'normal' });
       for (const role of ['editor', 'verifier', 'viewer']) assert.equal((await usage(site.id, role)).status, 403);
       assert.equal((await usage(site.id, 'anonymous')).status, 401);
-      assert.equal((await usage(other.id)).status, 403);
+      // No membership on the other site (F-22): the answer is the one for a site that does not exist.
+      assert.equal((await usage(other.id)).status, 404);
       assert.equal((await usage('invalid')).status, 400);
       await db.run('UPDATE users SET demo_sandbox = TRUE WHERE id = ?', users.editor.id);
       await db.run("UPDATE site_members SET role = 'demo_user' WHERE site_id = ? AND user_id = ?", site.id, users.editor.id);
+      // The site is a sandbox, so the demo membership stays visible: a member
+      // without the owner role keeps 403.
       assert.equal((await usage(site.id, 'editor')).status, 403);
     });
 

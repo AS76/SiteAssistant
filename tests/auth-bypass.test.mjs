@@ -144,7 +144,8 @@ test('bypass preserves role, site membership and module restrictions', async t =
   const input = { siteId: site.id, title: 'Synthetic task', executor: 'Example', verifier: 'Example' };
   t.assert.strictEqual((await request('/api/tasks', { method: 'POST', body: input })).status, 403);
   const other = await createSite(db, { code: 'HIDDEN', name: 'Other synthetic site' });
-  t.assert.strictEqual((await request(`/api/sites/${other.id}`)).status, 403);
+  // No membership on the other site (F-22): the answer is the one for a site that does not exist.
+  t.assert.strictEqual((await request(`/api/sites/${other.id}`)).status, 404);
   t.assert.strictEqual((await request(`/api/tasks?siteId=${site.id}`)).status, 200);
   await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
     VALUES (?, ?, ?, 'tasks', FALSE, ?, ?)`, randomUUID(), site.id, users.viewer.id,

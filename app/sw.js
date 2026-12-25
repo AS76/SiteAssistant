@@ -1,7 +1,7 @@
 import { createApi } from './api.mjs';
 import { getMirror, replayOps, SYNC_TAG } from './offline.mjs';
 
-const VERSION = 'siteassistant-v15-152';
+const VERSION = 'siteassistant-v15-153';
 const SHELL = `${VERSION}-shell`;
 const DATA = `${VERSION}-data-`;
 const shellUrls = [
@@ -55,10 +55,14 @@ async function runtime(request, event) {
   const cache = await caches.open(`${DATA}${encodeURIComponent(active.scope)}`);
   const cached = await cache.match(request);
   const update = fetch(request).then(async response => {
-    if (response.status === 401 || response.status === 403) {
-      await cache.delete(request);
+    // A revoked membership now answers 404 SITE_NOT_FOUND (F-22): it is a
+    // denial like 401/403 and must evict the cached data just the same.
+    if (response.status === 401 || response.status === 403 || response.status === 404) {
       const code = await response.clone().json().then(body => body.code, () => undefined);
-      await notify({ type: 'offline-access-denied', scope: active.scope, status: response.status, code });
+      if (response.status !== 404 || code === 'SITE_NOT_FOUND') {
+        await cache.delete(request);
+        await notify({ type: 'offline-access-denied', scope: active.scope, status: response.status, code });
+      }
     } else if (response.ok && response.headers.get('content-type')?.includes('application/json') && (await getMirror('active'))?.scope === active.scope) {
       await cache.put(request, response.clone());
     }
@@ -99,7 +103,10 @@ self.addEventListener('sync', event => {
       await notify({ type: 'offline-synced', scope: active.scope });
       if (result.pending) throw new Error('Pending operations need connectivity');
     } catch (error) {
-      if (error.status === 401) { await notify({ type: 'offline-access-denied', scope: active.scope, status: 401 }); return; }
+      if (error.status === 401 || (error.status === 404 && error.code === 'SITE_NOT_FOUND')) {
+        await notify({ type: 'offline-access-denied', scope: active.scope, status: error.status, code: error.code });
+        return;
+      }
       throw error;
     }
   })());

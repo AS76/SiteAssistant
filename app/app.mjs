@@ -94,6 +94,8 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&'
 // mobile) and the sign-in form instead of being rewritten to the overview.
 const LOGIN_PANEL_HASH = '#login-panel';
 const routeHash = hash => (hash === LOGIN_PANEL_HASH ? '' : hash);
+// A revoked membership now answers 404 SITE_NOT_FOUND (F-22): treat it like 401/403 denial.
+const accessDeniedError = error => Boolean(error) && (error.status === 401 || error.status === 403 || (error.status === 404 && error.code === 'SITE_NOT_FOUND'));
 let session = null;
 let privacyNotice = null;
 const consentSatisfied = status => Boolean(status?.changeClass === 'new_consent'
@@ -746,7 +748,7 @@ async function loadData({ signedIn = false } = {}) {
             try {
               const files = await freshApi.listAttachments({ site_id: selected });
               state.attachments = [...state.attachments.filter(file => file.site_id !== selected), ...files];
-            } catch (error) { if (error.status === 401 || error.status === 403) throw error; }
+            } catch (error) { if (accessDeniedError(error)) throw error; }
           }
           try { await persistState(); } catch { storageError = true; }
         } catch (error) {
@@ -1289,7 +1291,7 @@ function taskRow(task) {
 }
 function todayResource(name) {
   const entry = coreCache.get(siteId)?.get(name);
-  if (!offline && [401, 403].includes(entry?.error?.status)) return [];
+  if (!offline && accessDeniedError(entry?.error)) return [];
   return entry?.data ?? state.todayResources?.[siteId]?.[name] ?? [];
 }
 function rememberTodayResource(name, data, selected = siteId) {
@@ -1475,7 +1477,7 @@ function renderToday() {
   const resources = resourceNames.filter(name => moduleVisible(name)).map(name => {
     const entry = offline ? null : coreResource(name);
     const cached = state.todayResources?.[siteId]?.[name];
-    const denied = [401, 403].includes(entry?.error?.status);
+    const denied = accessDeniedError(entry?.error);
     const capped = !denied && qualityListCaps[name] && Array.isArray(entry?.data) && entry.data.length >= qualityListCaps[name];
     const status = denied ? null : offline ? (cached ? 'todayCached' : 'todayUnavailableOffline')
       : entry.pending ? 'loading' : entry.error ? 'todayResourceError' : !entry.data.length ? 'todayResourceEmpty' : capped ? 'todayResourceCapped' : null;

@@ -166,6 +166,8 @@ for (const driver of ['sqlite', 'pg']) test(`places and assets (${driver === 'pg
     await db.run("UPDATE site_members SET role = 'demo_user' WHERE site_id = ? AND user_id = ?", site.id, user.id);
     const input = { kind: 'zone', name: 'Example zone' };
     assert.equal((await createPlace(db, { ...input, siteId: sandbox.id }, user)).site_id, sandbox.id);
-    await assert.rejects(createPlace(db, { ...input, siteId: site.id }, user), conflict('FORBIDDEN', 403));
+    // The demo membership on the production site is outside the demo scope (F-22):
+    // the answer is the one for a site that does not exist.
+    await assert.rejects(createPlace(db, { ...input, siteId: site.id }, user), conflict('SITE_NOT_FOUND', 404));
   });
 });

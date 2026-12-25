@@ -273,7 +273,8 @@ test('member module access: repository and HTTP', async t => {
     assert.ok(Object.values(matrix.members.find(m => m.user_id === users.editor.id).modules).every(Boolean));
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, users.viewer.id);
     assert.equal(await moduleAllowed(db, f.site.id, users.viewer, 'overview'), false);
-    error(await get(`/api/member-access?site_id=${f.site.id}`, 'viewer'), 403, 'FORBIDDEN');
+    // The membership row is gone (F-22): the answer is the one for a site that does not exist.
+    error(await get(`/api/member-access?site_id=${f.site.id}`, 'viewer'), 404, 'SITE_NOT_FOUND');
     error(await api('/api/member-access', { method: 'GET' }), 401, 'AUTH_REQUIRED');
   });
 
@@ -458,7 +459,7 @@ test('member module access: repository and HTTP', async t => {
     for (const actor of ['editor', 'verifier', 'viewer']) error(await preset(f, 'full', actor), 403, 'FORBIDDEN');
     error(await api(`/api/sites/${f.site.id}/module-preset`), 401, 'AUTH_REQUIRED');
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, users.viewer.id);
-    error(await api(`/api/sites/${f.site.id}/module-preset`, { cookie: cookies.viewer }), 403, 'FORBIDDEN');
+    error(await api(`/api/sites/${f.site.id}/module-preset`, { cookie: cookies.viewer }), 404, 'SITE_NOT_FOUND');
     assert.equal((await db.get('SELECT module_preset FROM sites WHERE id = ?', f.site.id)).module_preset, 'standard');
   });
 

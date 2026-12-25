@@ -91,9 +91,9 @@ for (const driver of ['sqlite', 'pg']) test(`reconciliation ${driver}: authorize
     assert.equal((await api(`/api/deviations?site_id=${site.id}`, { cookie: auth.cookies.viewer })).body.length, 3);
   });
 
-  await t.test('non-member is 403; denied module is MODULE_FORBIDDEN for endpoint and report', async () => {
-    await assert.rejects(() => read(auth.users.verifier), { status: 403, code: 'FORBIDDEN' });
-    assert.equal((await api(path, { cookie: auth.cookies.verifier })).status, 403);
+  await t.test('non-member is 404; denied module is MODULE_FORBIDDEN for endpoint and report', async () => {
+    await assert.rejects(() => read(auth.users.verifier), { status: 404, code: 'SITE_NOT_FOUND' });
+    assert.equal((await api(path, { cookie: auth.cookies.verifier })).status, 404);
     await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
       VALUES (?, ?, ?, 'deviations', FALSE, ?, ?)`, randomUUID(), site.id, auth.users.viewer.id, at(1), at(1));
     await assert.rejects(() => read(auth.users.viewer), { status: 403, code: 'MODULE_FORBIDDEN' });
@@ -112,7 +112,7 @@ for (const driver of ['sqlite', 'pg']) test(`reconciliation ${driver}: authorize
   });
 
   await t.test('site scope is preserved even with equal deviation numbers and more than 200 findings', async () => {
-    await assert.rejects(() => deviationReconciliation(db, { siteId: other.id }, auth.users.viewer), { status: 403 });
+    await assert.rejects(() => deviationReconciliation(db, { siteId: other.id }, auth.users.viewer), { status: 404, code: 'SITE_NOT_FOUND' });
     await db.run('INSERT INTO site_members VALUES (?, ?, ?)', other.id, auth.users.viewer.id, 'viewer');
     assert.equal((await deviationReconciliation(db, { siteId: other.id }, auth.users.viewer)).items.length, 1);
     for (let index = 0; index < 201; index++) await insert(site.id, { deviation_no: `SYN-X${index}`, status: 'closed' });

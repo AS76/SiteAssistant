@@ -114,7 +114,8 @@ for (const driver of ['sqlite', 'pg']) {
     await saveModuleAccess(db, { siteId: site.id, memberId: users.viewer.id, module: 'diary', allowed: false }, users.owner);
     expectError(await versions(id), 403, 'MODULE_FORBIDDEN');
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', site.id, users.verifier.id);
-    expectError(await versions(id, 'verifier'), 403, 'FORBIDDEN');
+    // The membership is gone (F-22): the answer is the one for a site that does not exist.
+    expectError(await versions(id, 'verifier'), 404, 'SITE_NOT_FOUND');
 
     t.mock.timers.setTime(Date.parse('2026-10-24T21:00:00.000Z'));
     const session = await login(db, { email: users.editor.email, password: 'Synthetic-test-password!' }, { limiter: createLoginLimiter() });

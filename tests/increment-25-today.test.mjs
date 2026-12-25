@@ -494,6 +494,17 @@ test('failed resources retain loaded rows with inline retry while successful emp
   await ui.settle(); assert.match(ui.nodes['#main'].innerHTML, /data-id="recovered"/);
 });
 
+test('membership denial 404 hides cached Today resources and offers no retry', async () => {
+  const denial = Object.assign(new Error('Site not found'), { status: 404, code: 'SITE_NOT_FOUND' });
+  const ui = todayUi({ snapshots: { 'site-a': { progress: [progress('stale')], deviations: [{ id: 'stale-dev', status: 'open' }] } },
+    load: async () => { throw denial; } });
+  ui.context.renderToday(); await ui.settle();
+  const html = ui.nodes['#main'].innerHTML;
+  assert.doesNotMatch(html, /stale/);
+  assert.doesNotMatch(html, /today-retry/);
+  assert.doesNotMatch(html, /role="alert"/);
+});
+
 test('hidden Today resources are never requested and offline missing data do not appear empty', async () => {
   const denied = todayUi({ modules: { progress: false, deviations: false } });
   denied.context.renderToday(); await denied.settle(); assert.deepEqual(denied.requests, []);

@@ -340,10 +340,11 @@ for (const driver of ['sqlite', 'pg']) {
       }
       expectedError(await list(it, 'viewer'), 403, 'FORBIDDEN');
       const foreign = await addSite('IT', { members: [] });
-      expectedError(await list(foreign), 403, 'FORBIDDEN');
-      expectedError(await detail(id, foreign), 403, 'FORBIDDEN');
-      expectedError(await create({ siteId: foreign.id }), 403, 'FORBIDDEN');
-      expectedError(await action(id, 'retire', {}, 'owner', foreign), 403, 'FORBIDDEN');
+      // No membership on the foreign site (F-22): the answer is the one for a site that does not exist.
+      expectedError(await list(foreign), 404, 'SITE_NOT_FOUND');
+      expectedError(await detail(id, foreign), 404, 'SITE_NOT_FOUND');
+      expectedError(await create({ siteId: foreign.id }), 404, 'SITE_NOT_FOUND');
+      expectedError(await action(id, 'retire', {}, 'owner', foreign), 404, 'SITE_NOT_FOUND');
       expectedError(await list(it, null), 401, 'AUTH_REQUIRED');
       expectedError(await detail(id, it, null), 401, 'AUTH_REQUIRED');
       expectedError(await create({}, null), 401, 'AUTH_REQUIRED');

@@ -513,10 +513,11 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     await t.assert.rejects(() => getInspection(db, row.id, users.viewer), error(403, 'FORBIDDEN'));
     const restricted = await fixture('it_lifting', ['owner']);
     const other = await restricted.create();
+    // No membership on the restricted site (F-22): the answer is the one for a site that does not exist.
     for (const call of [
       () => restricted.create({}, users.verifier), () => restricted.list({}, users.verifier),
       () => getInspection(db, other.id, users.verifier),
-    ]) await t.assert.rejects(call, error(403, 'FORBIDDEN'));
+    ]) await t.assert.rejects(call, error(404, 'SITE_NOT_FOUND'));
     for (const call of [() => f.create({}, null), () => f.list({}, null), () => getInspection(db, row.id, null)]) {
       await t.assert.rejects(call, error(401, 'UNAUTHENTICATED'));
     }
@@ -867,7 +868,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       const missingId = randomUUID();
       await saveModuleAccess(db, { siteId: site.site.id, memberId: users.verifier.id, module: 'hse', allowed: false }, users.owner);
       for (const [inspectionId, role, expected] of [
-        [id, 'viewer', [403, 'FORBIDDEN']], [inaccessible.id, 'verifier', [403, 'FORBIDDEN']],
+        [id, 'viewer', [403, 'FORBIDDEN']], [inaccessible.id, 'verifier', [404, 'SITE_NOT_FOUND']],
         [id, 'verifier', [403, 'MODULE_FORBIDDEN']], [id, null, [401, 'AUTH_REQUIRED']],
         ['invalid', 'owner', [400, 'VALIDATION_ERROR']], [missingId, 'owner', [404, 'INSPECTION_NOT_FOUND']],
       ]) {
@@ -946,9 +947,10 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       [`${path}?siteId=${f.site.id}`, 'GET', undefined, 'viewer', 403, 'FORBIDDEN'],
       [`${path}/${id}`, 'GET', undefined, 'viewer', 403, 'FORBIDDEN'],
       [path, 'POST', f.input, 'verifier', 403, 'FORBIDDEN'],
-      [path, 'POST', restricted.input, 'verifier', 403, 'FORBIDDEN'],
-      [`${path}?siteId=${restricted.site.id}`, 'GET', undefined, 'verifier', 403, 'FORBIDDEN'],
-      [`${path}/${privateRow.id}`, 'GET', undefined, 'verifier', 403, 'FORBIDDEN'],
+      // No membership on the restricted site (F-22): the answer is the one for a site that does not exist.
+      [path, 'POST', restricted.input, 'verifier', 404, 'SITE_NOT_FOUND'],
+      [`${path}?siteId=${restricted.site.id}`, 'GET', undefined, 'verifier', 404, 'SITE_NOT_FOUND'],
+      [`${path}/${privateRow.id}`, 'GET', undefined, 'verifier', 404, 'SITE_NOT_FOUND'],
       [path, 'POST', { ...f.input, siteId: undefined }, 'owner', 400, 'VALIDATION_ERROR'],
       [path, 'POST', { ...f.input, items: [] }, 'owner', 400, 'INSPECTION_ITEMS_INCOMPLETE'],
       [path, 'POST', { ...f.input, items: [...f.input.items, f.input.items[0]] },
@@ -996,7 +998,7 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
     await t.test('HTTP inspection creates for inaccessible and unknown sites leave no rows', async t => {
       const unknownSiteId = randomUUID();
       for (const [siteId, status, code] of [
-        [restricted.site.id, 403, 'FORBIDDEN'],
+        [restricted.site.id, 404, 'SITE_NOT_FOUND'],
         [unknownSiteId, 404, 'SITE_NOT_FOUND'],
       ]) {
         const response = await api(path, { method: 'POST', body: { ...restricted.input, siteId }, role: 'editor' });
@@ -1138,8 +1140,9 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
       t.assert.strictEqual(withoutKey.status, 201);
       t.assert.notStrictEqual(withoutKey.body.id, first.body.id);
       await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', site.site.id, users.editor.id);
+      // The membership is gone (F-22): the answer is the one for a site that does not exist.
       const inaccessible = await submit(body);
-      t.assert.deepStrictEqual([inaccessible.status, inaccessible.body.code], [403, 'FORBIDDEN']);
+      t.assert.deepStrictEqual([inaccessible.status, inaccessible.body.code], [404, 'SITE_NOT_FOUND']);
       await db.run("INSERT INTO site_members VALUES (?, ?, 'editor')", site.site.id, users.editor.id);
       await deleteHseAsset(db, site.asset.id, users.owner);
       const missing = await submit(body);
@@ -1209,8 +1212,9 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
         const response = await patch(items, role);
         t.assert.deepStrictEqual([response.status, response.body.code], [status, code]);
       }
+      // No membership on the site of that inspection (F-22): the answer is the one for a site that does not exist.
       const foreignScope = await patch([link], 'editor', `${path}/${privateRow.id}/evidence`);
-      t.assert.deepStrictEqual([foreignScope.status, foreignScope.body.code], [403, 'FORBIDDEN']);
+      t.assert.deepStrictEqual([foreignScope.status, foreignScope.body.code], [404, 'SITE_NOT_FOUND']);
       const unknown = await patch([link], 'editor', `${path}/${randomUUID()}/evidence`);
       t.assert.deepStrictEqual([unknown.status, unknown.body.code], [404, 'INSPECTION_NOT_FOUND']);
       t.assert.deepStrictEqual(evidenceFields((await api(detail)).body), missing);
@@ -1354,9 +1358,10 @@ for (const driver of ['sqlite', 'pg']) test(`HSE inspections ${driver === 'pg' &
           [`${path}?siteId=${input.siteId}`, 'GET'],
           [`${path}/${inspectionId}`, 'GET'],
         ]) {
+          // No visible membership on either site (F-22): the answer is the one for a site that does not exist.
           const response = await api(url, { method, body, role });
-          t.assert.strictEqual(response.status, 403, `${method} ${url}`);
-          t.assert.strictEqual(response.body.code, 'FORBIDDEN');
+          t.assert.strictEqual(response.status, 404, `${method} ${url}`);
+          t.assert.strictEqual(response.body.code, 'SITE_NOT_FOUND');
         }
         t.assert.deepStrictEqual(await db.all('SELECT id FROM hse_inspections WHERE site_id = ? ORDER BY id', input.siteId), before);
       }

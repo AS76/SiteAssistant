@@ -17,10 +17,12 @@ const pdf = {
   data_base64: Buffer.from('%PDF synthetic cross-site matrix').toString('base64'),
 };
 
-// Every case asserts the exact code the endpoint returns. Register routes that
-// resolve the site before the record answer `403 FORBIDDEN` for a membership
-// denial; reads that join the caller's membership answer `404` so the record's
-// existence is not disclosed. The two are never treated as interchangeable.
+// Every case asserts the exact code the endpoint returns. Since F-22 the role
+// gate answers a caller who is not a member exactly like a site that does not
+// exist (`404 SITE_NOT_FOUND`), so routes that resolve the site before the
+// record no longer disclose that the site exists; reads that join the caller's
+// membership answer `404` so the record's existence is not disclosed. A member
+// without the required role still gets `403 FORBIDDEN`.
 for (const driver of ['sqlite', 'pg']) test(`cross-site matrix ${driver}`,
   { skip: driver === 'pg' ? pgSkip : false }, async t => {
     const database = await (driver === 'sqlite' ? openSqliteTestDb() : openTestDb());
@@ -118,17 +120,17 @@ for (const driver of ['sqlite', 'pg']) test(`cross-site matrix ${driver}`,
       { refKind: 'place', refId: placeB.id });
     const refB = hrefB.refs[0].id;
 
-    await t.test('sites and members: own list only, foreign detail and members are 403', async () => {
+    await t.test('sites and members: own list only, foreign detail and members are 404', async () => {
       const list = await read(editor, '/api/sites');
       assert.equal(list.status, 200);
       assert.deepEqual(list.body.map(site => site.id), [siteA.id]);
       assert.ok(!JSON.stringify(list.body).includes(siteB.id));
       assert.ok(!JSON.stringify(list.body).includes(siteB.name));
 
-      expectError(await read(editor, `/api/sites/${siteB.id}`), 403, 'FORBIDDEN', 'foreign site detail');
-      expectError(await read(editor, `/api/sites/${siteB.id}/members`), 403, 'FORBIDDEN', 'foreign members list');
+      expectError(await read(editor, `/api/sites/${siteB.id}`), 404, 'SITE_NOT_FOUND', 'foreign site detail');
+      expectError(await read(editor, `/api/sites/${siteB.id}/members`), 404, 'SITE_NOT_FOUND', 'foreign members list');
       expectError(await write(editor, 'PATCH', `/api/sites/${siteB.id}`, { time_zone: 'UTC' }),
-        403, 'FORBIDDEN', 'foreign site write');
+        404, 'SITE_NOT_FOUND', 'foreign site write');
       assert.equal((await db.get('SELECT time_zone FROM sites WHERE id = ?', siteB.id)).time_zone, 'Europe/Rome');
 
       const outsiderSites = await read(outsiderCookie, '/api/sites');
@@ -153,9 +155,9 @@ for (const driver of ['sqlite', 'pg']) test(`cross-site matrix ${driver}`,
       assert.equal(await rowsOf('SELECT COUNT(*) AS total FROM places WHERE site_id = ?', siteA.id), placesBefore);
 
       expectError(await write(editor, 'PATCH', `/api/places/${placeB.id}`, { name: 'Synthetic changed' }),
-        403, 'FORBIDDEN', 'foreign place update');
+        404, 'SITE_NOT_FOUND', 'foreign place update');
       expectError(await write(editor, 'PATCH', `/api/assets/${assetB.id}`, { name: 'Synthetic changed' }),
-        403, 'FORBIDDEN', 'foreign asset update');
+        404, 'SITE_NOT_FOUND', 'foreign asset update');
       assert.equal((await db.get('SELECT name FROM places WHERE id = ?', placeB.id)).name, 'Synthetic Bravo zone');
       assert.equal((await db.get('SELECT name FROM assets WHERE id = ?', assetB.id)).name, 'Synthetic Bravo asset');
     });
@@ -217,13 +219,13 @@ for (const driver of ['sqlite', 'pg']) test(`cross-site matrix ${driver}`,
       assert.equal(await rowsOf('SELECT COUNT(*) AS total FROM quality_ncrs WHERE site_id = ?', siteA.id), 0);
     });
 
-    await t.test('tasks and diary: foreign details and writes are 403 and lists stay site-filtered', async () => {
-      expectError(await read(editor, `/api/tasks/${taskB.id}`), 403, 'FORBIDDEN', 'foreign task detail');
+    await t.test('tasks and diary: foreign details and writes are 404 and lists stay site-filtered', async () => {
+      expectError(await read(editor, `/api/tasks/${taskB.id}`), 404, 'SITE_NOT_FOUND', 'foreign task detail');
       expectError(await write(editor, 'PATCH', `/api/tasks/${taskB.id}`, { wbsId: null }),
-        403, 'FORBIDDEN', 'foreign task write');
-      expectError(await read(editor, `/api/diary/${diaryB.id}/versions`), 403, 'FORBIDDEN', 'foreign diary detail');
+        404, 'SITE_NOT_FOUND', 'foreign task write');
+      expectError(await read(editor, `/api/diary/${diaryB.id}/versions`), 404, 'SITE_NOT_FOUND', 'foreign diary detail');
       expectError(await write(editor, 'PATCH', `/api/diary/${diaryB.id}`, { plan: 'Synthetic changed' }),
-        403, 'FORBIDDEN', 'foreign diary write');
+        404, 'SITE_NOT_FOUND', 'foreign diary write');
 
       const taskAfter = await db.get('SELECT title, status, wbs_id FROM tasks WHERE id = ?', taskB.id);
       assert.deepEqual({ ...taskAfter }, { title: 'Synthetic Bravo task', status: 'todo', wbs_id: null });
@@ -237,8 +239,8 @@ for (const driver of ['sqlite', 'pg']) test(`cross-site matrix ${driver}`,
       assert.equal(diary.status, 200);
       assert.deepEqual(diary.body.map(row => row.id), [diaryA.id]);
       assert.ok(diary.body.every(row => row.site_id === siteA.id));
-      expectError(await read(editor, `/api/tasks?site_id=${siteB.id}`), 403, 'FORBIDDEN', 'foreign task list');
-      expectError(await read(editor, `/api/diary?site_id=${siteB.id}`), 403, 'FORBIDDEN', 'foreign diary list');
+      expectError(await read(editor, `/api/tasks?site_id=${siteB.id}`), 404, 'SITE_NOT_FOUND', 'foreign task list');
+      expectError(await read(editor, `/api/diary?site_id=${siteB.id}`), 404, 'SITE_NOT_FOUND', 'foreign diary list');
     });
 
     await t.test('attachments: foreign id and foreign parent are 404', async () => {
@@ -250,12 +252,12 @@ for (const driver of ['sqlite', 'pg']) test(`cross-site matrix ${driver}`,
       expectError(await write(editor, 'POST', '/api/attachments', {
         site_id: siteA.id, entity_type: 'document_revision', entity_id: revB.id, ...pdf,
       }), 404, 'DOCUMENT_REVISION_NOT_FOUND', 'foreign attachment parent');
-      expectError(await read(editor, `/api/attachments?site_id=${siteB.id}`), 403, 'FORBIDDEN', 'foreign attachment list');
+      expectError(await read(editor, `/api/attachments?site_id=${siteB.id}`), 404, 'SITE_NOT_FOUND', 'foreign attachment list');
       assert.equal(await rowsOf('SELECT COUNT(*) AS total FROM attachments WHERE site_id = ?', siteA.id), 0);
     });
 
-    await t.test('audit and export: foreign site queries are 403 and A never carries B data', async () => {
-      expectError(await read(verifier, `/api/audit?site_id=${siteB.id}`), 403, 'FORBIDDEN', 'foreign audit');
+    await t.test('audit and export: foreign site queries are 404 and A never carries B data', async () => {
+      expectError(await read(verifier, `/api/audit?site_id=${siteB.id}`), 404, 'SITE_NOT_FOUND', 'foreign audit');
       const audit = await read(verifier, `/api/audit?site_id=${siteA.id}`);
       assert.equal(audit.status, 200);
       assert.ok(audit.body.every(row => row.site_id === siteA.id));
@@ -265,7 +267,7 @@ for (const driver of ['sqlite', 'pg']) test(`cross-site matrix ${driver}`,
       }
 
       expectError(await read(verifier, `/api/sites/${siteB.id}/evidence-export`),
-        403, 'FORBIDDEN', 'foreign evidence export');
+        404, 'SITE_NOT_FOUND', 'foreign evidence export');
       const { csv } = await evidenceExport(db, siteA.id, auth.users.verifier);
       assert.ok(csv.includes(siteA.code));
       for (const foreign of [siteB.code, siteB.name, 'Synthetic Bravo task']) {
@@ -283,13 +285,14 @@ for (const driver of ['sqlite', 'pg']) test(`cross-site matrix ${driver}`,
         `/api/sites/${siteA.id}/handover/dossiers/${dossierB.id}/revisions/${hrevB.id}/refs/${refB}`),
       404, 'HANDOVER_REVISION_NOT_FOUND', 'foreign ref');
 
-      // Addressed through its own site, the same records meet the membership gate.
+      // Addressed through its own site, the same records meet the membership
+      // gate, which answers a non-member like a site that does not exist.
       expectError(await read(editor, `/api/sites/${siteB.id}/handover/dossiers/${dossierB.id}`),
-        403, 'FORBIDDEN', 'foreign dossier on its own path');
+        404, 'SITE_NOT_FOUND', 'foreign dossier on its own path');
       expectError(await read(editor, `/api/sites/${siteB.id}/handover/dossiers`),
-        403, 'FORBIDDEN', 'foreign dossier list');
+        404, 'SITE_NOT_FOUND', 'foreign dossier list');
       expectError(await write(editor, 'PATCH', `/api/sites/${siteB.id}/handover/dossiers/${dossierB.id}`,
-        { title: 'Synthetic changed' }), 403, 'FORBIDDEN', 'foreign dossier write');
+        { title: 'Synthetic changed' }), 404, 'SITE_NOT_FOUND', 'foreign dossier write');
 
       assert.equal((await db.get('SELECT title FROM handover_dossiers WHERE id = ?', dossierB.id)).title,
         'Synthetic Bravo dossier');

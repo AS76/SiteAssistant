@@ -14,6 +14,7 @@ const pgSkip = isPg ? false : 'PostgreSQL not available locally';
 const validation = error => error.status === 400 && error.code === 'VALIDATION_ERROR';
 const notFound = error => error.status === 404 && error.code === 'MESSAGE_NOT_FOUND';
 const forbidden = error => error.status === 403;
+const siteNotFound = error => error.status === 404 && error.code === 'SITE_NOT_FOUND';
 
 for (const driver of ['sqlite', 'pg']) test(`client messages ${driver}`, { skip: driver === 'pg' ? pgSkip : false }, async t => {
   const database = await (driver === 'sqlite' ? openSqliteTestDb() : openTestDb());
@@ -117,7 +118,7 @@ for (const driver of ['sqlite', 'pg']) test(`client messages ${driver}`, { skip:
     const other = await createClientMessage(db, { ...base, site_id: siteB.id, subject: 'Site B only' }, auth.users.owner);
     const listedA = await listClientMessages(db, { siteId: siteA.id }, auth.users.viewer);
     assert.ok(!listedA.some(message => message.id === other.id));
-    await assert.rejects(() => listClientMessages(db, { siteId: siteB.id }, auth.users.viewer), forbidden);
+    await assert.rejects(() => listClientMessages(db, { siteId: siteB.id }, auth.users.viewer), siteNotFound);
     await assert.rejects(() => getClientMessage(db, other.id, auth.users.viewer), notFound);
     await assert.rejects(() => updateClientMessage(db, other.id, { subject: 'Hijack' }, auth.users.viewer), notFound);
     await assert.rejects(() => deleteClientMessage(db, other.id, auth.users.viewer), notFound);

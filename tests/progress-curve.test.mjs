@@ -182,14 +182,15 @@ for (const driver of ['sqlite', 'pg']) test(`Progress curve ${driver}`, async t 
     t.assert.strictEqual(read.status, 200);
     t.assert.deepStrictEqual(read.body, await f.curve());
     t.assert.strictEqual((await api(path)).status, 401);
-    t.assert.strictEqual((await api(path, { cookie: auth.cookies.verifier })).status, 403);
+    // No membership on this site (F-22): the answer is the one for a site that does not exist.
+    t.assert.strictEqual((await api(path, { cookie: auth.cookies.verifier })).status, 404);
     for (const query of ['site_id=wrong', 'site_id=', '', `site_id=${f.site.id}&from=bad`,
       `site_id=${f.site.id}&from=2026-01-01&to=2027-02-05`]) {
       const result = await api(`/api/progress/curve?${query}`, { cookie: auth.cookies.viewer });
       t.assert.strictEqual(result.status, 400);
       t.assert.strictEqual(result.body.code, 'VALIDATION_ERROR');
     }
-    await t.assert.rejects(f.curve({ user: auth.users.verifier }), { status: 403 });
+    await t.assert.rejects(f.curve({ user: auth.users.verifier }), { status: 404, code: 'SITE_NOT_FOUND' });
     await t.assert.rejects(f.curve({ siteId: 'wrong' }), { status: 400 });
     await t.assert.rejects(f.curve({ user: null }), { status: 401 });
   });

@@ -183,8 +183,9 @@ for (const driver of ['sqlite', 'pg']) test(`member–workforce links ${driver}`
       body: { employee_id: worker }, as: 'editor',
     })).status, 403);
     assert.equal((await call('DELETE', detail(siteA, auth.users.viewer.id), { as: 'viewer' })).status, 403);
-    // A role the caller does not hold on the site is the ordinary site gate.
-    assert.equal((await call('GET', collection(siteB), { as: 'editor' })).status, 403);
+    // The caller has no membership on the site: the gate answers as for a site
+    // that does not exist (F-22).
+    assert.equal((await call('GET', collection(siteB), { as: 'editor' })).status, 404);
     assert.deepEqual((await call('GET', collection(siteA))).body, []);
   });
 

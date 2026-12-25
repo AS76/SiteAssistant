@@ -541,7 +541,7 @@ for (const driver of ['sqlite', 'pg']) test(`planning import ${driver}: preview,
     assert.equal((await call('apply', { ...input, preview_token: expired })).body.code, 'PREVIEW_EXPIRED');
     assert.equal(Number((await db.get('SELECT COUNT(*) AS n FROM employees WHERE site_id = ?', site.id)).n), 0);
     const unrelated = await createSite(db, { code: randomUUID(), name: 'Synthetic unrelated site' });
-    assert.equal((await call('preview', { ...input, site_id: unrelated.id })).status, 403);
+    assert.equal((await call('preview', { ...input, site_id: unrelated.id })).status, 404);
     assert.equal((await call('preview', { ...input, family: 'unknown' })).body.code, 'UNKNOWN_FAMILY');
     assert.equal((await call('preview', { ...input, data_base64: '' })).body.code, 'EMPTY_FILE');
   });

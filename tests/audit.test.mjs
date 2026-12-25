@@ -241,10 +241,11 @@ for (const driver of ['sqlite', 'pg']) test(`Audit trail ${driver === 'pg' ? 'PG
     t.assert.strictEqual(foreignId.headers['x-total-count'], '0');
     for (const role of ['editor', 'viewer']) t.assert.strictEqual((await api(path, { cookie: cookies[role] })).status, 403);
     for (const read of [listAuditEvents, countAuditEvents]) {
-      await t.assert.rejects(() => read(db, { siteId: other.site.id }, users.owner), { status: 403 });
+      // No membership on the other site (F-22): the answer is the one for a site that does not exist.
+      await t.assert.rejects(() => read(db, { siteId: other.site.id }, users.owner), { status: 404, code: 'SITE_NOT_FOUND' });
       await t.assert.rejects(() => read(db, { siteId: f.site.id }, null), { status: 401 });
     }
-    t.assert.strictEqual((await api(`/api/audit-events?site_id=${other.site.id}`, { cookie: cookies.owner })).status, 403);
+    t.assert.strictEqual((await api(`/api/audit-events?site_id=${other.site.id}`, { cookie: cookies.owner })).status, 404);
     t.assert.strictEqual((await api(path)).status, 401);
     for (const query of ['entity_type=unknown', 'entity_id=bad', 'limit=0', 'limit=201', 'limit=1.5', 'offset=-1', 'offset=bad']) {
       t.assert.strictEqual((await api(`${path}&${query}`, { cookie: cookies.owner })).status, 400);

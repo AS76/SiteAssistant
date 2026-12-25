@@ -239,13 +239,14 @@ for (const driver of ['sqlite', 'pg']) test(`HSE assets ${driver === 'pg' && !is
     await t.assert.rejects(() => getHseAsset(db, row.id, users.viewer), error(403, 'FORBIDDEN'));
     const nonmember = await fixture('IT', ['owner']);
     const other = await nonmember.create();
+    // No membership on that site (F-22): the answer is the one for a site that does not exist.
     for (const call of [
       () => nonmember.list(users.verifier),
       () => getHseAsset(db, other.id, users.verifier),
       () => nonmember.create({ name: 'Denied' }, users.verifier),
       () => updateHseAsset(db, other.id, {}, users.verifier),
       () => deleteHseAsset(db, other.id, users.verifier),
-    ]) await t.assert.rejects(call, error(403, 'FORBIDDEN'));
+    ]) await t.assert.rejects(call, error(404, 'SITE_NOT_FOUND'));
   });
 
   await t.test('HSE module denial blocks reads and writes', async t => {
@@ -418,8 +419,9 @@ for (const driver of ['sqlite', 'pg']) test(`HSE assets ${driver === 'pg' && !is
       [`${path}/${id}`, 'PATCH', {}, 'viewer', 403, 'FORBIDDEN'],
       [`${path}/${id}`, 'DELETE', undefined, 'viewer', 403, 'FORBIDDEN'],
       [path, 'POST', input, 'verifier', 403, 'FORBIDDEN'],
-      [path, 'POST', { ...input, siteId: nonmember.site.id }, 'verifier', 403, 'FORBIDDEN'],
-      [`${path}?siteId=${nonmember.site.id}`, 'GET', undefined, 'verifier', 403, 'FORBIDDEN'],
+      // No membership on that site (F-22): the answer is the one for a site that does not exist.
+      [path, 'POST', { ...input, siteId: nonmember.site.id }, 'verifier', 404, 'SITE_NOT_FOUND'],
+      [`${path}?siteId=${nonmember.site.id}`, 'GET', undefined, 'verifier', 404, 'SITE_NOT_FOUND'],
       [path, 'POST', input, 'owner', 409, 'DUPLICATE_ASSET_NAME'],
       [path, 'POST', { ...input, templateCode: 'uk_lifting' }, 'owner', 400, 'TEMPLATE_JURISDICTION_MISMATCH'],
       [path, 'POST', { ...input, templateCode: 'unknown' }, 'owner', 400, 'VALIDATION_ERROR'],

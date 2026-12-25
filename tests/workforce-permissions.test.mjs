@@ -118,8 +118,9 @@ for (const driver of ['sqlite', 'pg']) test(`Workforce permissions (${driver})`,
       summary({ from: next, to: day }), summary({ from: '' }), summary({ to: '' }),
       summary({ from: '2024-01-01', to: '2025-01-01' }), presence(''), presence(day, 'invalid'),
       presence('0000-01-01')]) await error(read(path, 'owner'), 400, 'VALIDATION_ERROR');
+    // No membership on the other site (F-22): the answer is the one for a site that does not exist.
     for (const path of [summary({ siteId: other.id }), presence(day, other.id), `/api/employees/${otherId}`]) {
-      await error(read(path, 'owner'), 403, 'FORBIDDEN');
+      await error(read(path, 'owner'), 404, 'SITE_NOT_FOUND');
     }
     const leapYear = await read(summary({ group: 'period', from: '2024-01-01', to: '2024-12-31' }));
     assert.equal(leapYear.status, 200);

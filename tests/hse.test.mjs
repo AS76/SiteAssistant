@@ -172,16 +172,17 @@ for (const driver of ['sqlite', 'pg']) test(`HSE register ${driver}`, async t =>
     t.assert.deepStrictEqual(await hseSummary(db, { siteId: empty.site.id }, users.editor), {
       by_type: { near_miss: 0, accident: 0, observation: 0, inspection: 0, external_visit: 0 }, by_severity: { low: 0, medium: 0, high: 0 }, total: 0,
     });
+    // No membership (F-22): the gate answers as for a site that does not exist.
     const outsider = { id: randomUUID() };
     for (const call of [() => f.list({}, outsider), () => updateHseEvent(db, old.id, {}, outsider), () => deleteHseEvent(db, old.id, outsider)]) {
-      await t.assert.rejects(call, error(403, 'HSE_FORBIDDEN'));
+      await t.assert.rejects(call, error(404, 'HSE_NOT_FOUND'));
     }
     await t.assert.rejects(() => updateHseEvent(db, old.id, { siteId: other.site.id }, users.owner), error(400));
     const restricted = await createSite(db, { code: randomUUID(), name: 'Synthetic isolated site' });
     await db.run('INSERT INTO site_members VALUES (?, ?, ?)', restricted.id, users.owner.id, 'owner');
     const hidden = await createHseEvent(db, { siteId: restricted.id, type: 'near_miss', severity: 'low', occurredOn: '2026-11-10' }, users.owner);
     for (const call of [() => listHseEvents(db, { siteId: restricted.id }, users.editor), () => updateHseEvent(db, hidden.id, {}, users.editor), () => deleteHseEvent(db, hidden.id, users.editor)]) {
-      await t.assert.rejects(call, error(403, 'HSE_FORBIDDEN'));
+      await t.assert.rejects(call, error(404, 'HSE_NOT_FOUND'));
     }
   });
 

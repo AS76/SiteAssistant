@@ -50,7 +50,8 @@ test('dashboard HTTP contract keeps six-week calculations and exposes full-perio
   assert.deepEqual(empty.workDays, []);
   assert.deepEqual(empty.hoursCoverage, { appBookedHours: 0, bookedFrom: null, bookedTo: null,
     workDays: 0, sourceWorkDays: 0, sourceWorkTime: null, knownSourceWorkTime: null });
-  assert.equal((await request(`/api/dashboard?site_id=${site.id}`, { cookie: auth.cookies.viewer })).status, 403);
+  // No membership on this site (F-22): the answer is the one for a site that does not exist.
+  assert.equal((await request(`/api/dashboard?site_id=${site.id}`, { cookie: auth.cookies.viewer })).status, 404);
 });
 
 test('six-week window totals use unrounded hours so display rounding cannot invent out-of-window time', async t => {

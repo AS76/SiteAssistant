@@ -109,7 +109,9 @@ async function checkHistory(t, { db, close }) {
   await db.run("UPDATE site_members SET role = 'demo_user' WHERE site_id = ? AND user_id = ?", site.id, viewer.id);
   await db.run("INSERT INTO site_members VALUES (?, ?, 'demo_user')", sandbox.id, viewer.id);
   assert.equal((await history(outgoing.id, 'viewer')).status, 404);
-  assert.equal((await write(successor.id, 'archive', archiveBody, 'viewer')).status, 403);
+  // The demo membership on the production site is outside the demo scope (F-22):
+  // the answer is the one for a site that does not exist.
+  assert.equal((await write(successor.id, 'archive', archiveBody, 'viewer')).status, 404);
   assert.equal((await write(sandboxAsset.id, 'archive', archiveBody, 'viewer')).status, 200);
   const sandboxHistory = await history(sandboxAsset.id, 'viewer');
   assert.equal(sandboxHistory.status, 200);

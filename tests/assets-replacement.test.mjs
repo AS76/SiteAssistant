@@ -345,7 +345,9 @@ async function checkReplacement(t, { db, close }) {
     const sandboxRoom = await room(sandbox.id);
     const demo = await installed('SYN-DEMO', { siteId: sandbox.id, placeId: sandboxRoom.id });
     const demoSuccessor = await asset('SYN-DEMO-IN', { siteId: sandbox.id });
-    assertError(await replace(ordinary.id, input, { role: 'viewer' }), 403, 'FORBIDDEN');
+    // The demo membership on the production site is outside the demo scope (F-22):
+    // the answer is the one for a site that does not exist.
+    assertError(await replace(ordinary.id, input, { role: 'viewer' }), 404, 'SITE_NOT_FOUND');
     assert.equal((await detail(ordinary.id)).status, 'installed');
     assert.equal((await replace(demo.id, { ...input, successorId: demoSuccessor.id }, { role: 'viewer' })).status, 200);
     assert.equal((await propose(demo.id, 'viewer')).status, 200);

@@ -110,9 +110,10 @@ test('import mappings HTTP: roles, upsert, validation, site scope and default re
     assert.equal(unknown.status, 400); assert.equal(unknown.body.code, 'UNKNOWN_FAMILY');
     const unknownDelete = await api(`/api/import-mappings/unknown?site_id=${site.id}`, { method: 'DELETE', cookie });
     assert.equal(unknownDelete.body.code, 'UNKNOWN_FAMILY');
-    assert.equal((await api(`/api/import-mappings?site_id=${other.id}`, { cookie })).status, 403);
-    assert.equal((await api('/api/import-mappings', { method: 'PUT', cookie, body: { ...payload, site_id: other.id } })).status, 403);
-    assert.equal((await api(`/api/import-mappings/employees?site_id=${other.id}`, { method: 'DELETE', cookie })).status, 403);
+    // No membership on the other site (F-22): the answer is the one for a site that does not exist.
+    assert.equal((await api(`/api/import-mappings?site_id=${other.id}`, { cookie })).status, 404);
+    assert.equal((await api('/api/import-mappings', { method: 'PUT', cookie, body: { ...payload, site_id: other.id } })).status, 404);
+    assert.equal((await api(`/api/import-mappings/employees?site_id=${other.id}`, { method: 'DELETE', cookie })).status, 404);
     assert.equal((await api('/api/import-mappings?site_id=invalid', { cookie })).status, 400);
     for (let attempt = 0; attempt < 2; attempt++) {
       const reset = await api(`/api/import-mappings/employees?site_id=${site.id}`, { method: 'DELETE', cookie });

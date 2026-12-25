@@ -203,14 +203,28 @@ export async function lockActorLifecycle(tx, actorId) {
   return tx.get('UPDATE users SET id = id WHERE id = ? RETURNING id, disabled_at, restricted_at, demo_sandbox', actorId);
 }
 
+// A malformed identifier can never name a site. The role gate answers it with
+// the same 404 as a site that does not exist, before any shadow observation.
+const notAnId = Symbol('not-an-id');
+
 export async function requireRole(db, siteId, user, roles = ROLES) {
-  await getSite(db, siteId);
-  const member = await db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, user.id);
-  const legacyAllowed = Boolean(member && roles.includes(member.role));
-  await compareShadowDecision(db, siteId, user.id, {
-    module: 'site', action: roleDecisionAction(roles), legacyRoles: member ? [member.role] : [],
-    legacyAllowed, shadowAllowed: shadowRoles => shadowRoles.some(role => roles.includes(role)),
-  });
+  // The visible membership row is the only gate, and the site is never probed
+  // first: a caller with no visible membership gets the same 404 as for a site
+  // that does not exist, so a non-member cannot tell the two apart. A member
+  // whose role is not allowed keeps the 403, because the site is already known
+  // to them.
+  const member = await idLookup(() => db.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', siteId, user.id), notAnId);
+  const known = member !== notAnId;
+  const legacyAllowed = Boolean(known && member && roles.includes(member.role));
+  // Same lookups and same silent outcome for a missing site and for a
+  // non-member; only a divergence (assignment without membership) is recorded.
+  if (known) {
+    await compareShadowDecision(db, siteId, user.id, {
+      module: 'site', action: roleDecisionAction(roles), legacyRoles: member ? [member.role] : [],
+      legacyAllowed, shadowAllowed: shadowRoles => shadowRoles.some(role => roles.includes(role)),
+    });
+  }
+  if (!known || !member) fail(404, 'Site not found.', 'SITE_NOT_FOUND');
   if (!legacyAllowed) fail(403, 'Insufficient site role.', 'FORBIDDEN');
   return member.role;
 }

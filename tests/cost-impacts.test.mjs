@@ -194,9 +194,10 @@ for (const driver of ['sqlite', 'pg']) test(`Cost impacts ${driver}: writable cl
     }
     for (const role of ['owner', 'editor', 'verifier', 'viewer']) {
       await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, auth.users[role].id);
-      for (const [path, options] of routes) error(await request(path, role, options), 403, 'FORBIDDEN');
-      await t.assert.rejects(() => createCostImpact(db, f.input, auth.users[role]), { status: 403, code: 'FORBIDDEN' });
-      await t.assert.rejects(() => transition(row.id, { to: 'closed', result: 'settled' }, role), { status: 403, code: 'FORBIDDEN' });
+      // The membership is gone (F-22): every answer is the one for a site that does not exist.
+      for (const [path, options] of routes) error(await request(path, role, options), 404, 'SITE_NOT_FOUND');
+      await t.assert.rejects(() => createCostImpact(db, f.input, auth.users[role]), { status: 404, code: 'SITE_NOT_FOUND' });
+      await t.assert.rejects(() => transition(row.id, { to: 'closed', result: 'settled' }, role), { status: 404, code: 'SITE_NOT_FOUND' });
     }
   });
 

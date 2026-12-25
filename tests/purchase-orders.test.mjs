@@ -156,8 +156,9 @@ for (const driver of ['sqlite', 'pg']) test(`purchase orders ${driver === 'pg' ?
     }
     for (const role of ['viewer', 'verifier']) for (const call of writes(users[role])) await t.assert.rejects(call, error(403, 'FORBIDDEN'));
     const restricted = await fixture({ roles: ['owner'] }), privateOrder = await restricted.create(), privateItem = await restricted.add(privateOrder.id);
+    // No membership on the restricted site (F-22): the answer is the one for a site that does not exist.
     for (const call of [() => restricted.list({}, users.editor), () => restricted.get(privateOrder.id, users.editor),
-      () => updatePurchaseOrderItem(db, privateItem.id, {}, users.editor)]) await t.assert.rejects(call, error(403, 'FORBIDDEN'));
+      () => updatePurchaseOrderItem(db, privateItem.id, {}, users.editor)]) await t.assert.rejects(call, error(404, 'SITE_NOT_FOUND'));
     for (const call of [...writes(null), () => f.get(order.id, null), () => f.list({}, null)]) {
       await t.assert.rejects(call, error(401, 'UNAUTHENTICATED'));
     }
@@ -360,7 +361,7 @@ for (const driver of ['sqlite', 'pg']) test(`purchase orders ${driver === 'pg' ?
       [`${url}/items`, 'POST', { ...f.itemInput, wbsId: other.wbsId }, 'editor', 400, 'VALIDATION_ERROR'],
       [`${url}/items/${foreign.id}`, 'PATCH', { quantity: 8 }, 'editor', 404, 'PO_ITEM_NOT_FOUND'],
       [`${url}/items/${foreign.id}/status`, 'POST', { status: 'in_execution' }, 'editor', 404, 'PO_ITEM_NOT_FOUND'],
-      [`${path}/${privateOrder.id}`, 'GET', undefined, 'editor', 403, 'FORBIDDEN'],
+      [`${path}/${privateOrder.id}`, 'GET', undefined, 'editor', 404, 'SITE_NOT_FOUND'],
       [url, 'PATCH', {}, 'viewer', 403, 'FORBIDDEN'],
       [`${url}/status`, 'POST', { status: 'completed' }, 'editor', 409, 'PO_STATUS_CONFLICT'],
       [`${path}/${randomUUID()}`, 'GET', undefined, 'editor', 404, 'PO_NOT_FOUND'],
