@@ -926,14 +926,18 @@ const linkedPersonName = (jurisdiction, role) => {
 
 // Logins, emails, ids and roles are unchanged: only the display name of the
 // three linked accounts per site follows their person. The portfolio accounts
-// are not linked to a person and keep their office names.
+// are not linked to a person and keep their office names. F-14: the three
+// viewer accounts hold the same authorising role as each other and the same
+// site preset as every other member, so their names declare that role. A name
+// that reads as an appointment ("… Review") would suggest a professional role
+// or a scoped permission the seed does not grant.
 const ACCOUNTS = [
   ['owner.it', linkedPersonName('IT', 'owner'), 'owner'], ['editor.it', linkedPersonName('IT', 'editor'), 'editor'],
   ['verifier.it', linkedPersonName('IT', 'verifier'), 'verifier'], ['owner.uk', linkedPersonName('UK', 'owner'), 'owner'],
   ['editor.uk', linkedPersonName('UK', 'editor'), 'editor'], ['verifier.uk', linkedPersonName('UK', 'verifier'), 'verifier'],
-  ['viewer', 'Northline Portfolio', 'viewer'],
-  ['viewer.schedule', 'Northline Schedule Review', 'viewer'],
-  ['viewer.logistics', 'Northline Logistics Review', 'viewer'],
+  ['viewer', 'Northline Portfolio viewer', 'viewer'],
+  ['viewer.schedule', 'Northline Schedule viewer', 'viewer'],
+  ['viewer.logistics', 'Northline Logistics viewer', 'viewer'],
   ['owner.delivery', 'Northline Delivery Office', 'owner'],
   ['owner.hse', 'Northline Safety Office', 'owner'],
 ].map(([login, name, role]) => ({ id: id('user', login), email: `${login}@northline.invalid`, login, name, role }));
