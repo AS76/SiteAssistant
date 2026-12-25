@@ -372,8 +372,8 @@ for (const language of ['it', 'en']) {
     });
     assert.match(withPunch, /data-area-punch="open:blocking"/);
     const expected = language === 'it'
-      ? 'Aperte 4 · bloccanti aperte 2 · bloccanti totali 2 · maggiori 1 · minori 1'
-      : 'Open 4 · open blocking 2 · total blocking 2 · major 1 · minor 1';
+      ? 'Aperte 4 · bloccanti aperte 2 · maggiori 1 · minori 1'
+      : 'Open 4 · open blocking 2 · major 1 · minor 1';
     assert.ok(withPunch.includes(expected));
     assert.match(withPunch, /data-area-blocked-by-punch/);
     assert.ok(withPunch.includes(messages[language].areaBlockedByPunch));

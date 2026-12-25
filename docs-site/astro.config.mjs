@@ -89,7 +89,7 @@ export default defineConfig({
           translations: { en: 'Site' },
           items: [
             { label: 'Avanzamento di cantiere', translations: { en: 'Site progress' }, slug: 'moduli/avanzamento' },
-            { label: 'Prenotazioni ore', translations: { en: 'Time bookings' }, slug: 'moduli/prenotazioni-ore' },
+            { label: 'Consuntivazione ore', translations: { en: 'Time entries' }, slug: 'moduli/prenotazioni-ore' },
             { label: 'Presenze in cantiere', translations: { en: 'Site attendance' }, slug: 'moduli/presenze' },
             { label: 'Struttura progetto (WBS)', translations: { en: 'Project structure (WBS)' }, slug: 'moduli/wbs' },
             { label: 'Luoghi', translations: { en: 'Places' }, slug: 'moduli/luoghi' },
@@ -100,7 +100,7 @@ export default defineConfig({
             { label: 'Corrispondenza', translations: { en: 'Correspondence' }, slug: 'moduli/corrispondenze' },
             { label: 'Registri qualità', translations: { en: 'Quality registers' }, slug: 'moduli/qualita' },
             { label: 'Punti ITP', translations: { en: 'ITP points' }, slug: 'moduli/punti-itp' },
-            { label: 'Rimanenze', translations: { en: 'Punch list' }, slug: 'moduli/rimanenze' },
+            { label: 'Elenco pendenze', translations: { en: 'Punch list' }, slug: 'moduli/rimanenze' },
             { label: 'Impatti economici', translations: { en: 'Cost impacts' }, slug: 'moduli/impatti-economici' },
           ],
         },
@@ -110,7 +110,7 @@ export default defineConfig({
           items: [
             { label: 'Cantieri', translations: { en: 'Sites' }, slug: 'moduli/cantieri' },
             { label: 'Attrezzature', translations: { en: 'Tools' }, slug: 'moduli/attrezzature' },
-            { label: 'Idoneità', translations: { en: 'Fitness' }, slug: 'moduli/idoneita' },
+            { label: 'Abilitazioni e formazione', translations: { en: 'Certifications & training' }, slug: 'moduli/idoneita' },
             { label: 'HSE', translations: { en: 'HSE' }, slug: 'moduli/hse' },
             { label: 'Logistica', translations: { en: 'Procurement' }, slug: 'moduli/logistica' },
             { label: 'Stato importazioni', translations: { en: 'Import status' }, slug: 'moduli/reporting' },

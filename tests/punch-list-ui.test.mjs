@@ -275,7 +275,7 @@ test('list markup escapes hostile values and uses distinct empty states without 
   ], context('viewer'));
   assert.match(counts, /Aperti 2/);
   assert.match(counts, /Bloccanti aperti 1/);
-  assert.match(counts, /Bloccanti totali 1 · maggiori 1 · minori 0/);
+  assert.match(counts, /Bloccanti aperti 1 · maggiori 1 · minori 0/);
 });
 
 test('status, severity and event labels cover server values and unknown values', () => {
