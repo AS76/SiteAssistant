@@ -1134,12 +1134,12 @@ function renderChrome() {
   // for the active hub's views, six bottom-bar slots below 640px (D2).
   const nav = $('#navigation');
   const subnav = $('#hub-subnav');
-  const hubs = navHubs(currentModules());
+  const hubs = navHubs(currentModules(), role());
   const activeHub = hubs.find(hub => hub.items.includes(view)) ?? null;
   const compact = window.matchMedia('(width < 640px)').matches;
   const navLink = key => `<a href="#${key}"${view === key ? ' aria-current="page"' : ''}>${icon(key)}<span>${t(navLabel(key, { compact: true }))}</span></a>`;
   if (compact) {
-    nav.innerHTML = renderMobileNav({ modules: currentModules(), view, icon, t });
+    nav.innerHTML = renderMobileNav({ modules: currentModules(), view, icon, t, role: role() });
     subnav.innerHTML = '';
   } else {
     nav.innerHTML = renderHubBar({ hubs, activeId: activeHub?.id, t });
@@ -3073,12 +3073,15 @@ function renderCore() {
     + (subjectDetail ? button('hseAssetBack', 'hse-asset-back') : inspections && permissions().hseWrite ? button('hseAssetAdd', 'hse-asset-new', '', 'primary') : '')
     + tools);
   const target = $(deviations ? '#deviation-content' : '#main');
+  // F-20: a read the role does not have is denied online and offline alike:
+  // the deep link shows the permission page and no data request is made.
+  if (view === 'hse' && !permissions().hse) { target.insertAdjacentHTML('beforeend', empty('forbidden', 'hseRestricted')); return; }
+  if (view === 'certifications' && !permissions().certifications) { target.insertAdjacentHTML('beforeend', empty('forbidden', 'moduleUnavailableHint')); return; }
   if (view === 'logistics') target.insertAdjacentHTML('beforeend', renderLogisticsViewToggle());
   if (view === 'hse') target.insertAdjacentHTML('beforeend', renderHseViewToggle());
   if (offline || !navigator.onLine) {
     target.insertAdjacentHTML('beforeend', empty('coreOnlineOnly', 'coreOnlineHint')); return;
   }
-  if (view === 'hse' && !permissions().hse) { target.insertAdjacentHTML('beforeend', empty('forbidden', 'hseRestricted')); return; }
   if (!inspections && coreFilters[view]?.id) target.insertAdjacentHTML('beforeend', deviations
     ? `<div class="notebook-actions">${button('clearFilters', 'today-clear-filter')}</div>`
     : `<p class="note">${t('todayFiltered')} ${button('clearFilters', 'today-clear-filter')}</p>`);
@@ -10197,7 +10200,7 @@ document.addEventListener('click', event => {
     'ai-close': () => { $('#ai-panel').hidden = true; for (const selector of ['#ai-fab', '#ai-top']) $(selector).setAttribute('aria-expanded', 'false'); $(window.matchMedia('(width < 1180px)').matches ? '#ai-top' : '#ai-fab').focus(); },
     'ai-suggest': () => { askAssistant(target.dataset.text); },
     'more-nav': () => {
-      showModal(t('more'), `<nav class="more-nav" aria-label="${t('more')}">${renderMoreMenu({ modules: currentModules(), icon, t })}</nav>`);
+      showModal(t('more'), `<nav class="more-nav" aria-label="${t('more')}">${renderMoreMenu({ modules: currentModules(), icon, t, role: role() })}</nav>`);
     },
     'reporting-refresh': () => { if (view === 'reporting' && session && moduleVisible('reporting')) renderReporting(); },
   };
