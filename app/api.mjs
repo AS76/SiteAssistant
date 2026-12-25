@@ -200,7 +200,7 @@ const weeklyCommitmentFields = {
   proposedById: 'proposed_by_id', takenById: 'taken_by_id', recordedById: 'recorded_by_id',
   responsibleKind: 'responsible_kind', responsibleName: 'responsible_name',
   result: 'result', criterion: 'criterion', confirmationForm: 'confirmation_form',
-  promisedDay: 'promised_day', takenAt: 'taken_at', status: 'status',
+  promisedDay: 'promised_day', weekStart: 'week_start', takenAt: 'taken_at', status: 'status',
   statusReasonCode: 'status_reason_code', statusReasonNote: 'status_reason_note',
   closedById: 'closed_by_id', closedAt: 'closed_at',
   confirmedById: 'confirmed_by_id', confirmedAt: 'confirmed_at',

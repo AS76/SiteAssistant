@@ -4825,6 +4825,9 @@ async function submitWeeklyForm(form) {
     };
     const promisedDay = String(data.promised_day ?? '').trim();
     if (promisedDay) input.promisedDay = promisedDay;
+    // The selected lookahead week is the planning horizon of the request: the
+    // server checks the promised day against that week, not the current one.
+    input.weekStart = lookaheadSelectedWeek();
     const responsibleKind = String(data.responsible_kind ?? '').trim();
     const responsibleName = String(data.responsible_name ?? '').trim();
     if (responsibleKind || responsibleName) {

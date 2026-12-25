@@ -4379,6 +4379,72 @@
       }
     ]
   },
+  "index weekly_commitment_constraints_site": {
+    "relation": "weekly_commitment_constraints",
+    "sql": "CREATE INDEX weekly_commitment_constraints_site ON weekly_commitment_constraints(site_id, commitment_id)",
+    "columns": [
+      {
+        "name": "site_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "commitment_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index weekly_commitment_constraints_unique": {
+    "relation": "weekly_commitment_constraints",
+    "sql": "CREATE UNIQUE INDEX weekly_commitment_constraints_unique\n  ON weekly_commitment_constraints(commitment_id, kind, COALESCE(ref_kind, ''), COALESCE(ref_id, ''), lower(COALESCE(label, '')))",
+    "columns": [
+      {
+        "name": "commitment_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "kind",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index weekly_commitment_events_commitment": {
     "relation": "weekly_commitment_events",
     "sql": "CREATE INDEX weekly_commitment_events_commitment ON weekly_commitment_events(commitment_id, at)",
@@ -4415,6 +4481,30 @@
       },
       {
         "name": "at",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
+  "index weekly_commitment_snapshot_constraints_cohort": {
+    "relation": "weekly_commitment_snapshot_constraints",
+    "sql": "CREATE INDEX weekly_commitment_snapshot_constraints_cohort\n  ON weekly_commitment_snapshot_constraints(snapshot_id, commitment_id)",
+    "columns": [
+      {
+        "name": "snapshot_id",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": "commitment_id",
         "descending": 0,
         "coll": "BINARY",
         "is_key": 1
@@ -28113,9 +28203,146 @@
       }
     ]
   },
+  "table weekly_commitment_constraints": {
+    "relation": "weekly_commitment_constraints",
+    "sql": "CREATE TABLE weekly_commitment_constraints (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  commitment_id TEXT NOT NULL REFERENCES weekly_commitments(id) ON DELETE RESTRICT,\n  kind TEXT NOT NULL CHECK (kind IN ('material', 'access', 'hold', 'resource')),\n  ref_kind TEXT NULL,\n  ref_id TEXT NULL,\n  label TEXT NULL,\n  note TEXT NULL CHECK (note IS NULL OR length(note) <= 2000),\n  created_by TEXT NOT NULL REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  CHECK (ref_id IS NOT NULL OR (label IS NOT NULL AND length(trim(label)) > 0))\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "commitment_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ref_kind",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ref_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "label",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "note",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "users",
+        "from": "created_by",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "weekly_commitments",
+        "from": "commitment_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "RESTRICT",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
   "table weekly_commitment_events": {
     "relation": "weekly_commitment_events",
-    "sql": "CREATE TABLE \"weekly_commitment_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  commitment_id TEXT NULL REFERENCES weekly_commitments(id) ON DELETE CASCADE,\n  snapshot_id TEXT NULL REFERENCES weekly_commitment_snapshots(id) ON DELETE CASCADE,\n  action TEXT NOT NULL\n    CHECK (action IN ('proposed', 'taken', 'kept', 'missed', 'cancelled', 'published')),\n  from_status TEXT NULL,\n  to_status TEXT NULL,\n  actor_id TEXT NOT NULL REFERENCES users(id),\n  recorded_by_id TEXT NOT NULL REFERENCES users(id),\n  at TEXT NOT NULL,\n  reason_code TEXT NULL,\n  reason_note TEXT NULL,\n  source TEXT NULL,\n  CHECK (commitment_id IS NOT NULL OR snapshot_id IS NOT NULL)\n)",
+    "sql": "CREATE TABLE \"weekly_commitment_events\" (\n  id TEXT PRIMARY KEY NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  commitment_id TEXT NULL REFERENCES weekly_commitments(id) ON DELETE CASCADE,\n  snapshot_id TEXT NULL REFERENCES weekly_commitment_snapshots(id) ON DELETE CASCADE,\n  action TEXT NOT NULL\n    CHECK (action IN ('proposed', 'taken', 'kept', 'missed', 'cancelled', 'published',\n      'constraint_added', 'constraint_removed')),\n  from_status TEXT NULL,\n  to_status TEXT NULL,\n  actor_id TEXT NOT NULL REFERENCES users(id),\n  recorded_by_id TEXT NOT NULL REFERENCES users(id),\n  at TEXT NOT NULL,\n  reason_code TEXT NULL,\n  reason_note TEXT NULL,\n  source TEXT NULL,\n  CHECK (commitment_id IS NOT NULL OR snapshot_id IS NOT NULL)\n)",
     "columns": [
       {
         "name": "id",
@@ -28280,6 +28507,210 @@
         "columns": [
           {
             "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      }
+    ]
+  },
+  "table weekly_commitment_snapshot_constraints": {
+    "relation": "weekly_commitment_snapshot_constraints",
+    "sql": "CREATE TABLE weekly_commitment_snapshot_constraints (\n  id TEXT PRIMARY KEY NOT NULL,\n  snapshot_id TEXT NOT NULL,\n  site_id TEXT NOT NULL REFERENCES sites(id),\n  commitment_id TEXT NOT NULL REFERENCES weekly_commitments(id),\n  constraint_id TEXT NOT NULL,\n  kind TEXT NOT NULL,\n  ref_kind TEXT NULL,\n  ref_id TEXT NULL,\n  label TEXT NULL,\n  ref_label TEXT NULL,\n  note TEXT NULL,\n  created_by TEXT NOT NULL REFERENCES users(id),\n  created_at TEXT NOT NULL,\n  UNIQUE (snapshot_id, constraint_id),\n  FOREIGN KEY (snapshot_id, site_id) REFERENCES weekly_commitment_snapshots(id, site_id) ON DELETE CASCADE\n)",
+    "columns": [
+      {
+        "name": "id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 1,
+        "hidden": 0
+      },
+      {
+        "name": "snapshot_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "site_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "commitment_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "constraint_id",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ref_kind",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ref_id",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "label",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "ref_label",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "note",
+        "type": "TEXT",
+        "required": 0,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_by",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      },
+      {
+        "name": "created_at",
+        "type": "TEXT",
+        "required": 1,
+        "default_value": null,
+        "pk": 0,
+        "hidden": 0
+      }
+    ],
+    "foreignKeys": [
+      {
+        "id": 0,
+        "seq": 0,
+        "table": "weekly_commitment_snapshots",
+        "from": "snapshot_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      },
+      {
+        "id": 0,
+        "seq": 1,
+        "table": "weekly_commitment_snapshots",
+        "from": "site_id",
+        "to": "site_id",
+        "on_update": "NO ACTION",
+        "on_delete": "CASCADE",
+        "match": "NONE"
+      },
+      {
+        "id": 1,
+        "seq": 0,
+        "table": "users",
+        "from": "created_by",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 2,
+        "seq": 0,
+        "table": "weekly_commitments",
+        "from": "commitment_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      },
+      {
+        "id": 3,
+        "seq": 0,
+        "table": "sites",
+        "from": "site_id",
+        "to": "id",
+        "on_update": "NO ACTION",
+        "on_delete": "NO ACTION",
+        "match": "NONE"
+      }
+    ],
+    "implicitIndexes": [
+      {
+        "origin": "pk",
+        "columns": [
+          {
+            "name": "id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": null,
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 0
+          }
+        ]
+      },
+      {
+        "origin": "u",
+        "columns": [
+          {
+            "name": "snapshot_id",
+            "descending": 0,
+            "coll": "BINARY",
+            "is_key": 1
+          },
+          {
+            "name": "constraint_id",
             "descending": 0,
             "coll": "BINARY",
             "is_key": 1

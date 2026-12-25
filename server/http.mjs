@@ -63,7 +63,8 @@ import { scheduleOverview, listBaselines, getBaseline, createBaseline, listFreez
   exportBaseline, exportFreeze } from './schedule-baselines.mjs';
 import {
   createCommitment, takeCommitment, closeCommitment, publishWeek, getWeekPpc,
-  listCommitments, getCommitment,
+  listCommitments, getCommitment, listCommitmentConstraints, addCommitmentConstraint,
+  removeCommitmentConstraint,
 } from './weekly-commitments.mjs';
 import { listSiteProgress, countSiteProgress, getSiteProgressItem, importSiteProgress, updateSiteProgressItem } from './site-progress.mjs';
 import {
@@ -1852,6 +1853,29 @@ export function createServer(db, { limiter = createLoginLimiter(), production = 
           authorizeReplay: commitmentReplayScope(db, siteId, user),
         }, tx => publishWeek(tx, siteId, weekStart, input, user));
         return json(response, result.status, result.body);
+      }
+      // The constraints of one commitment, nested like the other acts on it.
+      const commitmentConstraints = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)\/constraints$/.exec(path);
+      if (commitmentConstraints && method === 'GET') {
+        const [, siteId, commitmentId] = commitmentConstraints;
+        return json(response, 200, await listCommitmentConstraints(db, siteId, commitmentId, user));
+      }
+      if (commitmentConstraints && method === 'POST') {
+        const [, siteId, commitmentId] = commitmentConstraints;
+        const { input, requestHash } = await readJson(request, { includeHash: true });
+        const result = await idempotentResponse(db, {
+          route: `POST /api/sites/${siteId}/commitments/${commitmentId}/constraints`,
+          key: request.headers['idempotency-key'],
+          requestHash: createHash('sha256').update(user.id).update(requestHash).digest('hex'),
+          status: 201,
+          authorizeReplay: commitmentReplayScope(db, siteId, user),
+        }, tx => addCommitmentConstraint(tx, siteId, commitmentId, input, user));
+        return json(response, result.status, result.body);
+      }
+      const commitmentConstraint = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)\/constraints\/([^/]+)$/.exec(path);
+      if (commitmentConstraint && method === 'DELETE') {
+        const [, siteId, commitmentId, constraintId] = commitmentConstraint;
+        return json(response, 200, await removeCommitmentConstraint(db, siteId, constraintId, user, commitmentId));
       }
       const commitmentTake = /^\/api\/sites\/([^/]+)\/commitments\/([^/]+)\/take$/.exec(path);
       if (commitmentTake && method === 'POST') {

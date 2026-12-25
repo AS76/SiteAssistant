@@ -3499,8 +3499,36 @@
     "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
     "validated": true
   },
+  "constraint weekly_commitment_constraints.weekly_commitment_constraints_commitment_id_fkey": {
+    "definition": "FOREIGN KEY (commitment_id) REFERENCES weekly_commitments(id) ON DELETE RESTRICT",
+    "validated": true
+  },
+  "constraint weekly_commitment_constraints.weekly_commitment_constraints_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_constraints.weekly_commitment_constraints_kind_check": {
+    "definition": "CHECK ((kind = ANY (ARRAY['material'::text, 'access'::text, 'hold'::text, 'resource'::text])))",
+    "validated": true
+  },
+  "constraint weekly_commitment_constraints.weekly_commitment_constraints_note_check": {
+    "definition": "CHECK (((note IS NULL) OR (length(note) <= 2000)))",
+    "validated": true
+  },
+  "constraint weekly_commitment_constraints.weekly_commitment_constraints_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_constraints.weekly_commitment_constraints_reference_check": {
+    "definition": "CHECK (((ref_id IS NOT NULL) OR ((label IS NOT NULL) AND (length(btrim(label)) > 0))))",
+    "validated": true
+  },
+  "constraint weekly_commitment_constraints.weekly_commitment_constraints_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
   "constraint weekly_commitment_events.weekly_commitment_events_action_check": {
-    "definition": "CHECK ((action = ANY (ARRAY['proposed'::text, 'taken'::text, 'kept'::text, 'missed'::text, 'cancelled'::text, 'published'::text])))",
+    "definition": "CHECK ((action = ANY (ARRAY['proposed'::text, 'taken'::text, 'kept'::text, 'missed'::text, 'cancelled'::text, 'published'::text, 'constraint_added'::text, 'constraint_removed'::text])))",
     "validated": true
   },
   "constraint weekly_commitment_events.weekly_commitment_events_actor_id_fkey": {
@@ -3529,6 +3557,30 @@
   },
   "constraint weekly_commitment_events.weekly_commitment_events_snapshot_id_fkey": {
     "definition": "FOREIGN KEY (snapshot_id) REFERENCES weekly_commitment_snapshots(id) ON DELETE CASCADE",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_constraints.weekly_commitment_snapshot_constr_snapshot_id_constraint_id_key": {
+    "definition": "UNIQUE (snapshot_id, constraint_id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_constraints.weekly_commitment_snapshot_constraints_commitment_id_fkey": {
+    "definition": "FOREIGN KEY (commitment_id) REFERENCES weekly_commitments(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_constraints.weekly_commitment_snapshot_constraints_created_by_fkey": {
+    "definition": "FOREIGN KEY (created_by) REFERENCES users(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_constraints.weekly_commitment_snapshot_constraints_pkey": {
+    "definition": "PRIMARY KEY (id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_constraints.weekly_commitment_snapshot_constraints_site_id_fkey": {
+    "definition": "FOREIGN KEY (site_id) REFERENCES sites(id)",
+    "validated": true
+  },
+  "constraint weekly_commitment_snapshot_constraints.weekly_commitment_snapshot_constraints_snapshot_id_site_id_fkey": {
+    "definition": "FOREIGN KEY (snapshot_id, site_id) REFERENCES weekly_commitment_snapshots(id, site_id) ON DELETE CASCADE",
     "validated": true
   },
   "constraint weekly_commitment_snapshot_items.weekly_commitment_snapshot_items_commitment_id_fkey": {
@@ -5426,6 +5478,18 @@
     "definition": "CREATE INDEX webauthn_credentials_user ON webauthn_credentials USING btree (user_id)",
     "valid": true
   },
+  "index weekly_commitment_constraints_pkey": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_constraints_pkey ON weekly_commitment_constraints USING btree (id)",
+    "valid": true
+  },
+  "index weekly_commitment_constraints_site": {
+    "definition": "CREATE INDEX weekly_commitment_constraints_site ON weekly_commitment_constraints USING btree (site_id, commitment_id)",
+    "valid": true
+  },
+  "index weekly_commitment_constraints_unique": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_constraints_unique ON weekly_commitment_constraints USING btree (commitment_id, kind, COALESCE(ref_kind, ''::text), COALESCE(ref_id, ''::text), lower(COALESCE(label, ''::text)))",
+    "valid": true
+  },
   "index weekly_commitment_events_commitment": {
     "definition": "CREATE INDEX weekly_commitment_events_commitment ON weekly_commitment_events USING btree (commitment_id, at)",
     "valid": true
@@ -5436,6 +5500,18 @@
   },
   "index weekly_commitment_events_site": {
     "definition": "CREATE INDEX weekly_commitment_events_site ON weekly_commitment_events USING btree (site_id, at)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshot_constr_snapshot_id_constraint_id_key": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_snapshot_constr_snapshot_id_constraint_id_key ON weekly_commitment_snapshot_constraints USING btree (snapshot_id, constraint_id)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshot_constraints_cohort": {
+    "definition": "CREATE INDEX weekly_commitment_snapshot_constraints_cohort ON weekly_commitment_snapshot_constraints USING btree (snapshot_id, commitment_id)",
+    "valid": true
+  },
+  "index weekly_commitment_snapshot_constraints_pkey": {
+    "definition": "CREATE UNIQUE INDEX weekly_commitment_snapshot_constraints_pkey ON weekly_commitment_snapshot_constraints USING btree (id)",
     "valid": true
   },
   "index weekly_commitment_snapshot_items_cohort": {
@@ -18910,6 +18986,91 @@
       }
     ]
   },
+  "table weekly_commitment_constraints": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "commitment_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ref_kind",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ref_id",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
   "table weekly_commitment_events": {
     "definition": null,
     "columns": [
@@ -19013,6 +19174,115 @@
         "name": "source",
         "type": "text",
         "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      }
+    ]
+  },
+  "table weekly_commitment_snapshot_constraints": {
+    "definition": null,
+    "columns": [
+      {
+        "name": "id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "snapshot_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "site_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "commitment_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "constraint_id",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "kind",
+        "type": "text",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ref_kind",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ref_id",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "ref_label",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "note",
+        "type": "text",
+        "required": false,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_by",
+        "type": "uuid",
+        "required": true,
+        "default_value": null,
+        "identity": "",
+        "generated": ""
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "required": true,
         "default_value": null,
         "identity": "",
         "generated": ""

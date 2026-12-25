@@ -8,7 +8,7 @@ import { migrate } from '../server/migrations/index.mjs';
 import { createSite } from '../server/repository.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import {
-  commitmentDeadline, getWeekPpc, publishWeek, takeCommitment,
+  commitmentDeadline, getWeekPpc, planningWeekStart, publishWeek, takeCommitment,
 } from '../server/weekly-commitments.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
@@ -717,5 +717,253 @@ for (const driver of ['sqlite', 'pg']) {
       t.assert.equal(proposalDetail.deadline_at, undefined);
       t.assert.deepEqual(proposalDetail.events.map(event => event.action), ['proposed']);
     });
+
+    await t.test('the planning week is the ISO week on the calendar of the site', () => {
+      // The same instant opens Monday in Rome and is still Sunday in London.
+      t.assert.strictEqual(planningWeekStart('2026-12-27T23:30:00.000Z', 'Europe/Rome'), '2026-12-28');
+      t.assert.strictEqual(planningWeekStart('2026-12-27T23:30:00.000Z', 'Europe/London'), '2026-12-21');
+      // ISO week 2026-W53 runs from 2026-12-28 to 2027-01-03.
+      t.assert.strictEqual(planningWeekStart('2027-01-03T12:00:00.000Z', 'Europe/Rome'), '2026-12-28');
+      t.assert.strictEqual(planningWeekStart('2027-01-04T00:30:00.000Z', 'Europe/Rome'), '2027-01-04');
+    });
+
+    await t.test('a promised day outside the planning week of the request is refused', async () => {
+      const started = Date.now();
+      const rome = await fixture('horizon rome', { time_zone: 'Europe/Rome' });
+      const london = await fixture('horizon london', { time_zone: 'Europe/London' });
+      const taskId = await rome.task();
+      const week = planningWeekStart(new Date(), 'Europe/Rome');
+      const inside = checked(t, await propose(rome, taskId, { promised_day: week }), 201);
+      t.assert.equal(inside.promised_day, week);
+      checked(t, await propose(rome, taskId, { promised_day: shiftDay(week, 7) }), 422, 'COMMITMENT_OUTSIDE_HORIZON');
+      checked(t, await propose(rome, taskId, { promised_day: shiftDay(week, -1) }), 422, 'COMMITMENT_OUTSIDE_HORIZON');
+      const londonWeek = planningWeekStart(new Date(), 'Europe/London');
+      checked(t, await propose(london, await london.task(), { promised_day: londonWeek }), 201);
+      checked(t, await propose(london, await london.task(), { promised_day: shiftDay(londonWeek, 7) }), 422,
+        'COMMITMENT_OUTSIDE_HORIZON');
+      // A declared week is the horizon, including across the turn of the year.
+      checked(t, await propose(rome, taskId, { week_start: '2026-12-28', promised_day: '2027-01-03' }), 201);
+      checked(t, await propose(rome, taskId, { week_start: '2026-12-28', promised_day: '2027-01-04' }), 422,
+        'COMMITMENT_OUTSIDE_HORIZON');
+      checked(t, await propose(rome, taskId, { week_start: '2026-12-29', promised_day: '2026-12-29' }), 400,
+        'VALIDATION_ERROR');
+      // The write is recorded now: the promised day never backdates the record.
+      const stored = await db.get('SELECT created_at FROM weekly_commitments WHERE id = ?', inside.id);
+      // A driver may return the instant as a Date (its text form drops the
+      // milliseconds), so the comparison tolerates one second.
+      const recorded = stored.created_at instanceof Date ? stored.created_at.getTime() : Date.parse(stored.created_at);
+      t.assert.ok(recorded >= started - 1000 && recorded <= Date.now() + 1000, String(stored.created_at));
+      // The timestamp range above proves the write happens now; comparing its
+      // date to the planning week would fail whenever today is that Monday.
+    });
+
+    await t.test('constraints are added with labels, listed and removed', async () => {
+      const f = await fixture('constraints');
+      const refs = await records(db, f);
+      const taskId = await f.task();
+      await db.run('UPDATE tasks SET wbs_id = ? WHERE id = ?', refs.wbs, taskId);
+      const commitment = checked(t, await propose(f, taskId), 201);
+      const add = (body, cookie) => f.send(`/${commitment.id}/constraints`, { method: 'POST', body, cookie });
+      const material = checked(t, await add({
+        kind: 'material', ref_kind: 'purchase_order_item', ref_id: refs.poItem, note: 'Delivery before the front opens',
+      }), 201);
+      t.assert.equal(material.ref_label, 'PO-001 · MAT-1 · Synthetic cable');
+      t.assert.equal(material.display_label, 'PO-001 · MAT-1 · Synthetic cable');
+      t.assert.equal(material.frozen, false);
+      t.assert.equal(material.note, 'Delivery before the front opens');
+      t.assert.equal(material.created_by, f.users.owner.id);
+      const hold = checked(t, await add({ kind: 'hold', ref_kind: 'itp_point', ref_id: refs.itp, label: 'Hold on the pour' }), 201);
+      t.assert.equal(hold.ref_label, 'ITP-001 · Synthetic hold');
+      t.assert.equal(hold.display_label, 'Hold on the pour');
+      const asset = checked(t, await add({ kind: 'resource', ref_kind: 'asset', ref_id: refs.asset }), 201);
+      t.assert.equal(asset.ref_label, 'SYN-01 · Synthetic crane');
+      const team = checked(t, await add({ kind: 'resource', ref_kind: 'team', ref_id: refs.team }), 201);
+      t.assert.equal(team.ref_label, 'Synthetic Team');
+      const access = checked(t, await add({ kind: 'access', label: 'Permit for the night shift' }), 201);
+      t.assert.equal(access.ref_kind, null);
+      t.assert.equal(access.display_label, 'Permit for the night shift');
+
+      const list = checked(t, await f.send(`/${commitment.id}/constraints`, { cookie: f.cookies.viewer }), 200);
+      t.assert.deepEqual(list.map(row => row.id).sort(), [material.id, hold.id, asset.id, team.id, access.id].sort());
+      const detail = checked(t, await f.send(`/${commitment.id}`, { cookie: f.cookies.viewer }), 200);
+      t.assert.deepEqual(detail.constraints.map(row => row.kind).sort(),
+        ['access', 'hold', 'material', 'resource', 'resource']);
+      t.assert.deepEqual(detail.wbs, { id: refs.wbs, code: 'WBS-01.02' });
+      t.assert.deepEqual(detail.events.map(event => event.action),
+        ['proposed', 'constraint_added', 'constraint_added', 'constraint_added', 'constraint_added', 'constraint_added']);
+      // Reference labels are data of their source module: the viewer has no
+      // logistics or quality grant, so the references are not revealed; an
+      // explicit label stays visible.
+      t.assert.equal(detail.constraints.find(row => row.kind === 'material').ref_label, null);
+      t.assert.equal(detail.constraints.find(row => row.kind === 'material').display_label, null);
+      t.assert.equal(detail.constraints.find(row => row.kind === 'hold').ref_label, null);
+      t.assert.equal(detail.constraints.find(row => row.kind === 'hold').display_label, 'Hold on the pour');
+      // The event trail keeps the identity and content of each constraint.
+      const addedNote = JSON.parse(detail.events.find(event => event.action === 'constraint_added').reason_note);
+      t.assert.equal(addedNote.constraint_id, material.id);
+      const ownerDetail = checked(t, await f.send(`/${commitment.id}`, { cookie: f.cookies.owner }), 200);
+      t.assert.equal(ownerDetail.constraints.find(row => row.kind === 'material').ref_label,
+        'PO-001 · MAT-1 · Synthetic cable');
+
+      const removed = checked(t, await f.send(`/${commitment.id}/constraints/${team.id}`, {
+        method: 'DELETE', cookie: f.cookies.editor,
+      }), 200);
+      t.assert.equal(removed.removed, true);
+      t.assert.equal(removed.commitment_id, commitment.id);
+      const after = checked(t, await f.send(`/${commitment.id}/constraints`, { cookie: f.cookies.viewer }), 200);
+      t.assert.equal(after.some(row => row.id === team.id), false);
+      // Removing again is not found, never a silent success.
+      checked(t, await f.send(`/${commitment.id}/constraints/${team.id}`, { method: 'DELETE', cookie: f.cookies.editor }), 404,
+        'CONSTRAINT_NOT_FOUND');
+      const trail = checked(t, await f.send(`/${commitment.id}`, { cookie: f.cookies.viewer }), 200);
+      t.assert.equal(trail.events.at(-1).action, 'constraint_removed');
+      const removedNote = JSON.parse(trail.events.at(-1).reason_note);
+      t.assert.equal(removedNote.constraint_id, team.id);
+      t.assert.equal(removedNote.ref_id, refs.team);
+      t.assert.equal(removedNote.label, null);
+      // A task without a WBS has none on the commitment.
+      const other = checked(t, await propose(f, await f.task()), 201);
+      const otherDetail = checked(t, await f.send(`/${other.id}`, { cookie: f.cookies.viewer }), 200);
+      t.assert.equal(otherDetail.wbs, null);
+      t.assert.deepEqual(otherDetail.constraints, []);
+    });
+
+    await t.test('a constraint is validated, bounded and stays inside its site', async () => {
+      const a = await fixture('constraint site A');
+      const b = await fixture('constraint site B');
+      const mine = await records(db, a);
+      const theirs = await records(db, b);
+      const commitment = checked(t, await propose(a, await a.task()), 201);
+      const add = (body, cookie = a.cookies.editor) => a.send(`/${commitment.id}/constraints`, { method: 'POST', body, cookie });
+      const other = checked(t, await propose(b, await b.task()), 201);
+
+      // Records of another site are not linkable, through either site's path.
+      checked(t, await add({ kind: 'material', ref_kind: 'purchase_order_item', ref_id: theirs.poItem }), 404,
+        'CONSTRAINT_REF_NOT_FOUND');
+      checked(t, await add({ kind: 'hold', ref_kind: 'itp_point', ref_id: theirs.itp }), 404, 'CONSTRAINT_REF_NOT_FOUND');
+      checked(t, await add({ kind: 'resource', ref_kind: 'asset', ref_id: theirs.asset }), 404, 'CONSTRAINT_REF_NOT_FOUND');
+      checked(t, await add({ kind: 'resource', ref_kind: 'company', ref_id: theirs.company }), 404, 'CONSTRAINT_REF_NOT_FOUND');
+      checked(t, await b.send(`/${other.id}/constraints`, {
+        method: 'POST', body: { kind: 'material', ref_kind: 'purchase_order_item', ref_id: mine.poItem },
+      }), 404, 'CONSTRAINT_REF_NOT_FOUND');
+      checked(t, await a.send(`/${other.id}/constraints`, {
+        method: 'POST', body: { kind: 'access', label: 'Foreign commitment' },
+      }), 404, 'COMMITMENT_NOT_FOUND');
+
+      // Each kind names only its own records.
+      checked(t, await add({ kind: 'material', ref_kind: 'asset', ref_id: mine.asset }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'hold', ref_kind: 'purchase_order_item', ref_id: mine.poItem }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'access', ref_kind: 'asset', ref_id: mine.asset }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'material', label: 'Only a label' }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'hold', label: 'Only a label' }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'resource' }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'wbs', label: 'Not a kind' }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'access', label: 'Permit', ref_kind: 'asset' }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'resource', ref_kind: 'asset', ref_id: 'not-a-uuid' }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'access', label: 'x'.repeat(301) }), 400, 'VALIDATION_ERROR');
+      checked(t, await add({ kind: 'access', label: 'Permit', note: 'x'.repeat(2001) }), 400, 'VALIDATION_ERROR');
+      t.assert.equal((await db.all('SELECT * FROM weekly_commitment_constraints WHERE site_id = ?', a.site.id)).length, 0);
+
+      // A duplicate adds nothing; a note of 2000 characters is still accepted.
+      const first = checked(t, await add({ kind: 'access', label: 'Night permit', note: 'x'.repeat(2000) }), 201);
+      checked(t, await add({ kind: 'access', label: 'NIGHT PERMIT', note: 'x'.repeat(2000) }), 409, 'CONSTRAINT_DUPLICATE');
+      t.assert.equal(first.label, 'Night permit');
+
+      // At most ten constraints per commitment.
+      for (let index = 2; index <= 10; index++) {
+        checked(t, await add({ kind: 'access', label: `Permit ${index}` }), 201);
+      }
+      checked(t, await add({ kind: 'resource', ref_kind: 'team', ref_id: mine.team }), 409, 'CONSTRAINT_LIMIT_REACHED');
+      t.assert.equal((await db.all('SELECT * FROM weekly_commitment_constraints WHERE commitment_id = ?', commitment.id)).length, 10);
+
+      // The module gates the reads and writes like the rest of the lookahead.
+      checked(t, await add({ kind: 'access', label: 'Viewer' }, a.cookies.viewer), 403, 'FORBIDDEN');
+      checked(t, await a.send(`/${commitment.id}/constraints`, { cookie: outsiderCookie }), 403, 'FORBIDDEN');
+      checked(t, await b.send(`/${other.id}/constraints/${first.id}`, { method: 'DELETE', cookie: b.cookies.owner }), 404,
+        'CONSTRAINT_NOT_FOUND');
+      checked(t, await b.send(`/${commitment.id}/constraints/${first.id}`, { method: 'DELETE', cookie: b.cookies.owner }), 404,
+        'CONSTRAINT_NOT_FOUND');
+    });
+
+    await t.test('publication freezes the constraints of the week', async () => {
+      const f = await fixture('frozen constraints');
+      const refs = await records(db, f);
+      const commitment = await taken(f);
+      const add = body => f.send(`/${commitment.id}/constraints`, { method: 'POST', body });
+      const material = checked(t, await add({
+        kind: 'material', ref_kind: 'purchase_order_item', ref_id: refs.poItem, label: 'Cable on site',
+      }), 201);
+      const access = checked(t, await add({ kind: 'access', label: 'Night permit' }), 201);
+      // A reference-backed constraint without an explicit label: its resolved
+      // label is frozen at publication.
+      const assetFrozen = checked(t, await add({ kind: 'resource', ref_kind: 'asset', ref_id: refs.asset }), 201);
+      const published = checked(t, await publish(f), 201);
+      t.assert.equal(published.item_count, 1);
+      t.assert.equal((await db.all('SELECT * FROM weekly_commitment_snapshot_constraints WHERE snapshot_id = ?',
+        published.id)).length, 3);
+
+      // What is added after the publication is visible, and removable.
+      const late = checked(t, await add({ kind: 'resource', ref_kind: 'team', ref_id: refs.team }), 201);
+      checked(t, await f.send(`/${commitment.id}/constraints/${late.id}`, { method: 'DELETE', cookie: f.cookies.editor }), 200);
+      // What the week froze is not.
+      checked(t, await f.send(`/${commitment.id}/constraints/${material.id}`, { method: 'DELETE', cookie: f.cookies.editor }), 409,
+        'CONSTRAINT_FROZEN');
+      checked(t, await f.send(`/${commitment.id}/constraints/${access.id}`, { method: 'DELETE', cookie: f.cookies.owner }), 409,
+        'CONSTRAINT_FROZEN');
+
+      // The snapshot is what the published week reads: the live row going away
+      // does not change the frozen constraint.
+      await db.run('DELETE FROM weekly_commitment_constraints WHERE id = ?', access.id);
+      // Renaming the referenced record after publication cannot rewrite the
+      // frozen week: the label resolved at publication is what the snapshot keeps.
+      await db.run('UPDATE assets SET name = ? WHERE id = ?', 'Renamed crane', refs.asset);
+      const detail = checked(t, await f.send(`/${commitment.id}`, { cookie: f.cookies.viewer }), 200);
+      t.assert.deepEqual(detail.constraints.map(row => [row.kind, row.display_label, row.frozen]).sort(),
+        [['access', 'Night permit', true], ['material', 'Cable on site', true],
+          ['resource', 'SYN-01 · Synthetic crane', true]]);
+
+      // The PPC still counts the frozen cohort and nothing else.
+      checked(t, await outcome(f, commitment.id, { outcome: 'mancato', reason_code: 'materials', reason_note: 'Late' }), 200);
+      const result = checked(t, await ppc(f), 200);
+      t.assert.strictEqual(result.denominator, 1);
+      t.assert.strictEqual(result.numerator, 0);
+      t.assert.strictEqual(result.added_after_publication.total, 0);
+    });
   });
+}
+
+function shiftDay(day, days) {
+  const date = new Date(`${day}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+// Records a constraint may name, all of the site of the fixture.
+async function records(db, f) {
+  const siteId = f.site.id;
+  const owner = f.users.owner.id;
+  const at = new Date().toISOString();
+  const po = randomUUID(), poItem = randomUUID(), item = randomUUID(), itp = randomUUID(), asset = randomUUID();
+  const company = randomUUID(), team = randomUUID(), wbs = randomUUID();
+  await db.run(`INSERT INTO purchase_orders (id, site_id, po_no, supplier_name, ordered_on, status, created_at, updated_at)
+    VALUES (?, ?, 'PO-001', 'Synthetic supplier', '2026-01-02', 'open', ?, ?)`, po, siteId, at, at);
+  await db.run(`INSERT INTO purchase_order_items
+    (id, purchase_order_id, line_no, material_no, description, unit, quantity, status, created_at, updated_at)
+    VALUES (?, ?, 1, 'MAT-1', 'Synthetic cable', 'm', 10, 'open', ?, ?)`, poItem, po, at, at);
+  await db.run(`INSERT INTO site_progress_items (id, site_id, description, source_row, created_at)
+    VALUES (?, ?, 'Synthetic activity', 1, ?)`, item, siteId, at);
+  await db.run(`INSERT INTO itp_points
+    (id, site_id, code, type, title, acceptance_criteria, place_id, site_progress_item_id, document_revision_id,
+     status, version, created_by, created_at, updated_at)
+    VALUES (?, ?, 'ITP-001', 'hold', 'Synthetic hold', 'Synthetic criterion', NULL, ?, NULL, 'ready', 1, ?, ?, ?)`,
+  itp, siteId, item, owner, at, at);
+  await db.run(`INSERT INTO assets (id, site_id, tag, name, category, status, serial_number, created_at, updated_at)
+    VALUES (?, ?, 'SYN-01', 'Synthetic crane', 'lifting', 'planned', 'SERIAL-1', ?, ?)`, asset, siteId, at, at);
+  await db.run(`INSERT INTO registry_companies (id, site_id, name, search_name, created_at, created_by)
+    VALUES (?, ?, 'Synthetic Company', 'synthetic company', ?, ?)`, company, siteId, at, owner);
+  await db.run(`INSERT INTO registry_teams (id, site_id, name, search_name, lead_company_id, archived_at, revision, created_at, created_by)
+    VALUES (?, ?, 'Synthetic Team', 'synthetic team', ?, NULL, 1, ?, ?)`, team, siteId, company, at, owner);
+  await db.run(`INSERT INTO project_structure (id, site_id, wbs_code, level, is_synthetic, missing_from_source, created_at)
+    VALUES (?, ?, 'WBS-01.02', 2, FALSE, FALSE, ?)`, wbs, siteId, at);
+  return { po, poItem, itp, asset, company, team, wbs, item };
 }
