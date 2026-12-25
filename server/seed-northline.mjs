@@ -184,17 +184,6 @@ export const northlineSiteCodes = SITES.map(site => site.code);
 const SITE_IDS = SITES.map(site => id(site.code));
 const SITE_SCOPE = `site_id IN (${SITE_IDS.map(() => '?').join(', ')})`;
 
-const ACCOUNTS = [
-  ['owner.it', 'Orsola Calderone', 'owner'], ['editor.it', 'Ivo Brughina', 'editor'],
-  ['verifier.it', 'Enzo Marchetti', 'verifier'], ['owner.uk', 'Flintmere Site Lead', 'owner'],
-  ['editor.uk', 'Copperquill Crew Lead', 'editor'], ['verifier.uk', 'Nacrewharf Reviewer', 'verifier'],
-  ['viewer', 'Northline Portfolio', 'viewer'],
-  ['viewer.schedule', 'Northline Schedule Review', 'viewer'],
-  ['viewer.logistics', 'Northline Logistics Review', 'viewer'],
-  ['owner.delivery', 'Northline Delivery Office', 'owner'],
-  ['owner.hse', 'Northline Safety Office', 'owner'],
-].map(([login, name, role]) => ({ id: id('user', login), email: `${login}@northline.invalid`, login, name, role }));
-
 // WBS code, Italian and English description, planned day offsets, planned hours, work area.
 const WBS = [
   ['1', 'Allestimento del cantiere', 'Mobilisation and work areas', 0, 14, 96, 'YARD'],
@@ -915,6 +904,40 @@ const PEOPLE = {
   ],
 };
 
+// F-11 — one derivation of "the last person of a discipline" feeds both the
+// registry rows and the account names, so a site account can never carry a
+// name other than the one of the person registry_account_links points at. The
+// partition mirrors the attendance partition: indexes 0-7 mechanical, 8-11
+// electrical, 12 and beyond controls.
+const disciplineFor = index => (index < 8 ? 'mechanical' : index < 12 ? 'electrical' : 'controls');
+const lastOfDiscipline = (people, discipline) => {
+  const indexes = people.map((_, index) => index).filter(index => disciplineFor(index) === discipline);
+  return indexes[indexes.length - 1];
+};
+// addRegistry links the site accounts to the team leads in this order: owner,
+// editor and verifier take the last person of the mechanical, electrical and
+// controls partition, following REGISTRY_TEAMS.
+const SITE_ACCOUNT_ROLES = ['owner', 'editor', 'verifier'];
+const linkedPersonName = (jurisdiction, role) => {
+  const people = PEOPLE[jurisdiction];
+  const [discipline] = REGISTRY_TEAMS[SITE_ACCOUNT_ROLES.indexOf(role)];
+  return people[lastOfDiscipline(people, discipline)];
+};
+
+// Logins, emails, ids and roles are unchanged: only the display name of the
+// three linked accounts per site follows their person. The portfolio accounts
+// are not linked to a person and keep their office names.
+const ACCOUNTS = [
+  ['owner.it', linkedPersonName('IT', 'owner'), 'owner'], ['editor.it', linkedPersonName('IT', 'editor'), 'editor'],
+  ['verifier.it', linkedPersonName('IT', 'verifier'), 'verifier'], ['owner.uk', linkedPersonName('UK', 'owner'), 'owner'],
+  ['editor.uk', linkedPersonName('UK', 'editor'), 'editor'], ['verifier.uk', linkedPersonName('UK', 'verifier'), 'verifier'],
+  ['viewer', 'Northline Portfolio', 'viewer'],
+  ['viewer.schedule', 'Northline Schedule Review', 'viewer'],
+  ['viewer.logistics', 'Northline Logistics Review', 'viewer'],
+  ['owner.delivery', 'Northline Delivery Office', 'owner'],
+  ['owner.hse', 'Northline Safety Office', 'owner'],
+].map(([login, name, role]) => ({ id: id('user', login), email: `${login}@northline.invalid`, login, name, role }));
+
 const CERTIFICATES = [
   ['qualification', -45, 'Abilitazione PLE', 'MEWP operator qualification'],
   ['qualification', -16, 'Abilitazione carrello elevatore', 'Forklift operator qualification'],
@@ -1548,14 +1571,9 @@ function addRegistry({ key, stamp, owner, editor, verifier, local, addSite, site
   // workforce names already used for employees and attendance; the
   // discipline partition mirrors the attendance partition.
   const people = PEOPLE[site.jurisdiction];
-  const disciplineFor = index => (index < 8 ? 'mechanical' : index < 12 ? 'electrical' : 'controls');
-  const peopleByDiscipline = new Map();
-  for (const [index] of people.entries()) {
-    const discipline = disciplineFor(index);
-    if (!peopleByDiscipline.has(discipline)) peopleByDiscipline.set(discipline, []);
-    peopleByDiscipline.get(discipline).push(index);
-  }
-  const lastOf = discipline => peopleByDiscipline.get(discipline)[peopleByDiscipline.get(discipline).length - 1];
+  // Same derivation as the account names (F-11): the team leads and the
+  // accounts linked to them come from one partition of the workforce.
+  const lastOf = discipline => lastOfDiscipline(people, discipline);
   const siteStart = at(site.start, '00:00');
   for (const [index, name] of people.entries()) {
     const [first, ...family] = name.split(' ');
