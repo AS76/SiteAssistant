@@ -113,7 +113,7 @@ test('site-filtered task and diary reads retain legacy access and reject assignm
     assert.deepEqual(await list(db, { siteId }, legacyUser), []);
     assert.deepEqual(await list(db, { siteId }, assignedUser), []);
   }
-  for (const [user, status] of [[legacyUser, 200], [assignedUser, 403]]) {
+  for (const [user, status] of [[legacyUser, 200], [assignedUser, 404]]) {
     const request = requestListener(createServer(db, { authBypassUser: user.email, allowAuthBypass: true }));
     for (const collection of ['tasks', 'diary']) {
       const response = await request(`/api/${collection}?site_id=${siteId}`);
@@ -168,7 +168,7 @@ test('setMember changes only legacy membership and never synchronizes assignment
   assert.equal(await moduleAllowed(db, siteId, subject, 'tools'), false);
   assert.equal(await db.get('SELECT id FROM site_role_assignments WHERE site_id = ? AND user_id = ?', siteId, subject.id), undefined);
   await setMember(db, siteId, { user_id: subject.id, role: null }, owner);
-  await assert.rejects(requireRole(db, siteId, subject), error => error.status === 403 && error.code === 'FORBIDDEN');
+  await assert.rejects(requireRole(db, siteId, subject), error => error.status === 404 && error.code === 'SITE_NOT_FOUND');
   assert.equal(await db.get('SELECT id FROM site_role_assignments WHERE site_id = ? AND user_id = ?', siteId, subject.id), undefined);
   // The removal clears the explicit decisions, so a re-add starts from the preset.
   assert.deepEqual(await db.all('SELECT module FROM member_module_access WHERE site_id = ? AND user_id = ?', siteId, subject.id), []);
@@ -235,7 +235,7 @@ test('assignments never create operational authority and shadow-only decisions a
   const { db, siteId, addUser, addAssignment, shadowEvents } = await fixture(t);
   const assignedUser = await addUser();
   await addAssignment(assignedUser, 'viewer');
-  await assert.rejects(requireRole(db, siteId, assignedUser), error => error.status === 403 && error.code === 'FORBIDDEN');
+  await assert.rejects(requireRole(db, siteId, assignedUser), error => error.status === 404 && error.code === 'SITE_NOT_FOUND');
   assert.equal(await moduleAllowed(db, siteId, assignedUser, 'overview'), false);
   assert.deepEqual(await listSites(db, assignedUser), []);
   const events = await shadowEvents();
@@ -266,4 +266,55 @@ test('a shadow computation failure is logged and the legacy allow decision conti
   assert.equal(await requireRole(failingDb, siteId, owner, ['owner']), 'owner');
   assert.equal(errors.mock.callCount(), 1);
   assert.deepEqual(await shadowEvents(), []);
+});
+
+// F-22: a non-member must not be able to tell an existing site from one that
+// does not exist; a member without the required role still gets 403.
+test('a non-member gets the same 404 for an existing site and for a missing one (F-22)', async t => {
+  const { db, siteId, addUser, addLegacyMember } = await fixture(t);
+  const owner = await addUser(), viewer = await addUser(), stranger = await addUser();
+  await addLegacyMember(owner, 'owner');
+  await addLegacyMember(viewer, 'viewer');
+  const missingSiteId = randomUUID();
+  const notFound = { status: 404, code: 'SITE_NOT_FOUND', message: 'Site not found.' };
+  const rejection = async (id, user) => {
+    try { await requireRole(db, id, user); } catch (error) {
+      return { status: error.status, code: error.code, message: error.message };
+    }
+    return assert.fail('requireRole accepted a caller with no membership');
+  };
+
+  const errors = t.mock.method(console, 'error', () => {});
+  assert.deepEqual(await rejection(siteId, stranger), notFound);
+  assert.deepEqual(await rejection(missingSiteId, stranger), notFound);
+  // A malformed identifier never reaches the shadow observation and answers the same way.
+  assert.deepEqual(await rejection('not-a-site-id', stranger), notFound);
+  assert.deepEqual(await rejection(randomUUID(), owner), notFound);
+  assert.equal(errors.mock.callCount(), 0);
+  // The site is already known to a member: an insufficient role stays a 403.
+  await assert.rejects(requireRole(db, siteId, viewer, ['owner']),
+    error => error.status === 403 && error.code === 'FORBIDDEN');
+
+  // Over HTTP the two answers are identical: status, code, body, statements run, no log.
+  const statements = [];
+  const recording = new Proxy(db, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver);
+      if (typeof value !== 'function' || !['get', 'all', 'run', 'exec'].includes(property)) return value;
+      return (...args) => { statements.push(`${property}:${String(args[0])}`); return value.apply(target, args); };
+    },
+  });
+  const request = requestListener(createServer(recording, { authBypassUser: stranger.email, allowAuthBypass: true }));
+  const foreign = await request(`/api/tasks?site_id=${siteId}`);
+  const foreignStatements = statements.splice(0);
+  const missing = await request(`/api/tasks?site_id=${missingSiteId}`);
+  const memberDenied = await requestListener(createServer(db, { authBypassUser: viewer.email, allowAuthBypass: true }))(
+    `/api/sites/${siteId}/members`);
+  assert.equal(foreign.status, 404);
+  assert.deepEqual(foreign.body, { error: 'Site not found.', code: 'SITE_NOT_FOUND' });
+  assert.deepEqual({ status: missing.status, body: missing.body }, { status: foreign.status, body: foreign.body });
+  assert.deepEqual(statements, foreignStatements);
+  assert.equal(errors.mock.callCount(), 0);
+  assert.equal(memberDenied.status, 403);
+  assert.equal(memberDenied.body.code, 'FORBIDDEN');
 });

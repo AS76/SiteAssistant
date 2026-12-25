@@ -140,16 +140,17 @@ test('dashboard layout HTTP contract, persistence, authorization and isolation',
       assert.equal(response.status, 401);
     }
     const before = await db.all('SELECT * FROM dashboard_layouts');
+    // No membership (F-22): the answer is the one for a site that does not exist.
     for (const role of Object.keys(auth.users)) {
-      assert.equal((await read(outsider.id, role)).status, 403);
-      assert.equal((await save(['daily_pulse'], outsider.id, role)).status, 403);
-      assert.equal((await reset(outsider.id, role)).status, 403);
+      assert.equal((await read(outsider.id, role)).status, 404);
+      assert.equal((await save(['daily_pulse'], outsider.id, role)).status, 404);
+      assert.equal((await reset(outsider.id, role)).status, 404);
     }
     await save(['daily_pulse'], site.id, 'viewer');
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', site.id, auth.users.viewer.id);
-    assert.equal((await read(site.id, 'viewer')).status, 403);
-    assert.equal((await save(['journal_today'], site.id, 'viewer')).status, 403);
-    assert.equal((await reset(site.id, 'viewer')).status, 403);
+    assert.equal((await read(site.id, 'viewer')).status, 404);
+    assert.equal((await save(['journal_today'], site.id, 'viewer')).status, 404);
+    assert.equal((await reset(site.id, 'viewer')).status, 404);
     assert.equal((await db.all('SELECT * FROM dashboard_layouts')).length, before.length + 1);
   });
 

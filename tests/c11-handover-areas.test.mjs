@@ -441,8 +441,9 @@ for (const driver of ['sqlite', 'pg']) test(`handover areas ${driver === 'pg' &&
     t.assert.equal(foreign.site_id, other.id);
     t.assert.equal(foreign.counts.total, 1);
     t.assert.equal(foreign.areas[0].label, 'Other site room');
-    // A site the caller is not a member of is refused, not emptied.
-    checked(t, await send('handover/areas', { siteId: third.id }), 403, 'FORBIDDEN');
+    // A site the caller is not a member of is answered like a site that does
+    // not exist (F-22), not emptied.
+    checked(t, await send('handover/areas', { siteId: third.id }), 404, 'SITE_NOT_FOUND');
     // An unknown identity cannot read the view at all.
     const anonymous = await request(`/api/sites/${site.id}/handover/areas`);
     t.assert.equal(anonymous.status, 401);

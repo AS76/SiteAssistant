@@ -208,7 +208,9 @@ async function evidenceContract(t, { db, close }) {
   await db.run('UPDATE users SET demo_sandbox = TRUE WHERE id = ?', users.viewer.id);
   await db.run("UPDATE site_members SET role = 'demo_user' WHERE site_id = ? AND user_id = ?", site.id, users.viewer.id);
   await db.run("INSERT INTO site_members VALUES (?, ?, 'demo_user')", sandbox.id, users.viewer.id);
-  assert.equal((await upload(stagedInput, 'viewer', randomUUID())).status, 403);
+  // The demo membership on the production site is outside the demo scope (F-22):
+  // the answer is the one for a site that does not exist.
+  assert.equal((await upload(stagedInput, 'viewer', randomUUID())).status, 404);
   assert.equal((await byPlace(workshop, 'viewer')).status, 404);
   assert.equal((await upload({ ...taskEvidenceInput(sandboxTask.id), location: { placeId: sandboxRoom.id } }, 'viewer', randomUUID())).status, 201);
   assert.equal((await byPlace(sandboxRoom, 'viewer')).body.length, 1);

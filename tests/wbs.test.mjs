@@ -174,9 +174,10 @@ for (const driver of ['sqlite', 'pg']) test(`WBS ${driver}: migration, canonical
     const detailPath = `/api/wbs/${list.body[0].id}`;
     t.assert.strictEqual((await request(detailPath, { cookie: auth.cookies.viewer })).status, 200);
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', site.id, auth.users.viewer.id);
-    for (const route of [path, detailPath]) t.assert.strictEqual((await request(route, { cookie: auth.cookies.viewer })).status, 403);
+    // No membership (F-22): the answer is the one for a site that does not exist.
+    for (const route of [path, detailPath]) t.assert.strictEqual((await request(route, { cookie: auth.cookies.viewer })).status, 404);
     const other = await createSite(db, { code: randomUUID(), name: 'Synthetic unrelated site' });
-    t.assert.strictEqual((await request('/api/wbs/import', { method: 'POST', body: { site_id: other.id }, cookie: auth.cookies.owner })).status, 403);
+    t.assert.strictEqual((await request('/api/wbs/import', { method: 'POST', body: { site_id: other.id }, cookie: auth.cookies.owner })).status, 404);
     t.assert.strictEqual((await request('/api/wbs', { cookie: auth.cookies.owner })).status, 400);
     t.assert.strictEqual((await request('/api/wbs/import', { method: 'POST', body: {}, cookie: auth.cookies.owner })).status, 400);
     t.assert.strictEqual((await request('/api/wbs/invalid', { cookie: auth.cookies.owner })).status, 404);

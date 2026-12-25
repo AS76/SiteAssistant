@@ -162,7 +162,9 @@ for (const driver of ['sqlite', 'pg']) test(`asset reads on ${driver === 'pg' &&
       'decommissioned');
     await assert.rejects(getAsset(db, moved.id, demo), missing);
     await assert.rejects(listAssetPositions(db, moved.id, demo), missing);
-    await assert.rejects(updateAsset(db, moved.id, { status: 'replaced' }, demo), { status: 403, code: 'FORBIDDEN' });
+    // The membership on the production site is outside the demo scope (F-22):
+    // the answer is the one for a site that does not exist.
+    await assert.rejects(updateAsset(db, moved.id, { status: 'replaced' }, demo), { status: 404, code: 'SITE_NOT_FOUND' });
   });
 });
 
@@ -206,7 +208,8 @@ test('asset list, detail and position history return HTTP contracts over a real 
     tag: moved.tag, serial: 'SER-1', status: 'installed' })}`;
   assert.deepEqual((await request(search, 'viewer', 200)).map(row => row.id), [moved.id]);
   await request(`?siteId=${site.id}&status=unknown`, 'viewer', 400, 'VALIDATION_ERROR');
-  await request(`?siteId=${other.id}`, 'viewer', 403, 'FORBIDDEN');
+  // No membership on the other site (F-22): the answer is the one for a site that does not exist.
+  await request(`?siteId=${other.id}`, 'viewer', 404, 'SITE_NOT_FOUND');
   await request(`?siteId=${randomUUID()}`, 'viewer', 404, 'SITE_NOT_FOUND');
   await request(`?siteId=${site.id}&placeId=${foreignPlace.id}`, 'viewer', 404, 'REFERENCE_NOT_FOUND');
   await request(`?siteId=${site.id}&placeId=${foreignPlace.id}`, 'owner', 422, 'CROSS_SITE_REFERENCE');

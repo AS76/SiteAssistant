@@ -184,7 +184,8 @@ test('Ambiguous labels, wrong roles and cross-site choices cannot create deviati
   assert.equal(item.candidates.total, 2);
   assert.ok(!item.candidates.records.some(candidate => candidate.id === foreign.id));
   checked(await r.send('/previews', { occurrences: [occurrence(foreignId, 'author')] }), 404, 'RECONCILIATION_SOURCE_NOT_FOUND');
-  checked(await r.send('/candidates?field=author', undefined, 'viewer', other.site.id), 403, 'FORBIDDEN');
+  // No membership on the other site (F-22): the answer is the one for a site that does not exist.
+  checked(await r.send('/candidates?field=author', undefined, 'viewer', other.site.id), 404, 'SITE_NOT_FOUND');
   checked(await r.send('/adoption', {}), 403, 'FORBIDDEN');
   await r.activate();
 

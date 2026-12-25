@@ -116,14 +116,14 @@ for (const driver of ['sqlite', 'pg']) test(`Report ${driver}`, async t => {
     t.assert.deepStrictEqual(result.site, { code: f.site.code, name: f.site.name });
   });
 
-  await t.test('401 unauthenticated, 400 invalid/missing site and 403 non-member, matching dashboard', async t => {
+  await t.test('401 unauthenticated, 400 invalid/missing site and 404 non-member, matching dashboard', async t => {
     const f = await fixture();
     for (const endpoint of ['report', 'dashboard']) {
       for (const [query, cookie, status, code] of [
         [`?site_id=${f.site.id}`, undefined, 401, 'AUTH_REQUIRED'],
         ['', auth.cookies.viewer, 400, 'VALIDATION_ERROR'],
         ['?site_id=invalid', auth.cookies.viewer, 400, 'VALIDATION_ERROR'],
-        [`?site_id=${f.site.id}`, auth.cookies.verifier, 403, 'FORBIDDEN'],
+        [`?site_id=${f.site.id}`, auth.cookies.verifier, 404, 'SITE_NOT_FOUND'],
       ]) {
         const response = await api(`/api/${endpoint}${query}`, { cookie });
         t.assert.strictEqual(response.status, status);
@@ -134,7 +134,7 @@ for (const driver of ['sqlite', 'pg']) test(`Report ${driver}`, async t => {
       await t.assert.rejects(() => read(db), { status: 401, code: 'UNAUTHENTICATED' });
       await t.assert.rejects(() => read(db, { user: auth.users.viewer }), { status: 400, code: 'VALIDATION_ERROR' });
       await t.assert.rejects(() => read(db, { ...f.options, siteId: 123 }), { status: 400, code: 'VALIDATION_ERROR' });
-      await t.assert.rejects(() => read(db, { ...f.options, user: auth.users.verifier }), { status: 403, code: 'FORBIDDEN' });
+      await t.assert.rejects(() => read(db, { ...f.options, user: auth.users.verifier }), { status: 404, code: 'SITE_NOT_FOUND' });
     }
   });
 });

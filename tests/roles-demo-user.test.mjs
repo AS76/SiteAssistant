@@ -138,7 +138,7 @@ test('demo uploads and lists sandbox attachments; viewer and out-of-scope upload
   const task = await createTask(f.db, taskInput(f.site.id));
   const outside = await createTask(f.db, taskInput(f.outside.id));
   await f.write('/api/attachments', 403, taskEvidenceInput(task.id), 'viewer');
-  await f.write('/api/attachments', 403, taskEvidenceInput(outside.id));
+  await f.write('/api/attachments', 404, taskEvidenceInput(outside.id));
   t.assert.deepStrictEqual(f.storage.calls, []);
   const file = await f.write('/api/attachments', 201, taskEvidenceInput(task.id));
   t.assert.strictEqual(file.uploaded_by, f.demo.id);
@@ -157,7 +157,7 @@ test('the demo grants every module on sandbox memberships and keeps all reads an
     Object.fromEntries(MODULES.map(module => [module, true])));
   const sites = [siteId, f.outside.id];
   for (const id of sites) {
-    const status = id === siteId ? 200 : 403;
+    const status = id === siteId ? 200 : 404;
     for (const family of ['dashboard', 'report', 'tasks', 'diary', 'deviations', 'site-progress', 'time-bookings',
       'wbs', 'cost-impacts', 'tools', 'certifications', 'hse-events', 'purchase-orders', 'packages', 'shipments',
       'employees', 'work-days', 'audit-events', 'import-mappings']) {
@@ -196,7 +196,7 @@ test('the demo grants every module on sandbox memberships and keeps all reads an
   await f.write('/api/shipments', 403, shipmentBody, 'viewer');
   await f.write('/api/shipments', 201, shipmentBody);
   await f.write('/api/dashboard/layout', 200, { site_id: siteId, widgets: ['daily_pulse'] }, 'demo', 'PUT');
-  await f.write('/api/dashboard/layout', 403, { site_id: f.outside.id, widgets: ['daily_pulse'] }, 'demo', 'PUT');
+  await f.write('/api/dashboard/layout', 404, { site_id: f.outside.id, widgets: ['daily_pulse'] }, 'demo', 'PUT');
   t.assert.deepStrictEqual(await f.call('/api/reporting/overview', 200), { scopeIds: [] });
 });
 
@@ -209,8 +209,9 @@ test('legacy owner rows and grants never give a demo account access to other sit
   t.assert.deepStrictEqual(ids, [f.site.id]);
   t.assert.deepStrictEqual(await f.call('/api/tasks', 200), []);
   t.assert.deepStrictEqual(await f.call('/api/diary', 200), []);
-  await f.call(`/api/tasks/${outsideTask.id}`, 403);
-  await f.write('/api/tasks', 403, taskInput(f.outside.id));
+  // The legacy owner row is outside the demo scope: the gate answers as for a site that does not exist (F-22).
+  await f.call(`/api/tasks/${outsideTask.id}`, 404);
+  await f.write('/api/tasks', 404, taskInput(f.outside.id));
   const demoScope = randomUUID(), mixedScope = randomUUID(), outsideScope = randomUUID();
   for (const [table, siteId, scope] of [
     ['hr_import_sources', f.site.id, demoScope],

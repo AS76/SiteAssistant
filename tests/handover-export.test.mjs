@@ -414,8 +414,9 @@ for (const driver of ['sqlite', 'pg']) test(`handover export ${driver === 'pg' &
       404, 'HANDOVER_DOSSIER_NOT_FOUND');
     checked(t, await request(exportPath(base.dossier.id, '', other.id), { cookie: cookies.owner }),
       404, 'HANDOVER_DOSSIER_NOT_FOUND');
+    // The viewer has no membership on the other site (F-22): the answer is the one for a site that does not exist.
     checked(t, await request(exportPath(otherDossier.id, '', other.id), { cookie: cookies.viewer }),
-      403, 'FORBIDDEN');
+      404, 'SITE_NOT_FOUND');
     checked(t, await request(exportPath(base.dossier.id, `?revisionId=${otherRevision.id}`), { cookie: cookies.viewer }),
       404, 'HANDOVER_REVISION_NOT_FOUND');
 

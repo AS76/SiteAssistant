@@ -75,16 +75,19 @@ test('attachments upload task/diary/site with HEAD and byte readback before publ
 
 test('attachments enforce membership and owner/editor writes before touching object storage', async t => {
   const { db, site, users, storage, upload } = await fixture(t);
-  for (const role of ['verifier', 'viewer', 'outsider']) await t.assert.rejects(() => upload({}, users[role]), { status: 403 });
+  for (const role of ['verifier', 'viewer']) await t.assert.rejects(() => upload({}, users[role]), { status: 403 });
+  await t.assert.rejects(() => upload({}, users.outsider), { status: 404, code: 'SITE_NOT_FOUND' });
   await t.assert.rejects(() => upload({}, null), { status: 401 });
   t.assert.strictEqual(storage.calls.length, 0);
   const file = await upload({}, users.owner);
   const count = storage.calls.length;
-  await t.assert.rejects(() => listAttachments(db, { site_id: site.id }, users.outsider), { status: 403 });
-  await t.assert.rejects(() => getAttachment(db, file.id, users.outsider, storage), { status: 403 });
-  for (const role of ['verifier', 'viewer', 'outsider']) {
+  // No membership (F-22): the answer is the one for a site that does not exist.
+  await t.assert.rejects(() => listAttachments(db, { site_id: site.id }, users.outsider), { status: 404, code: 'SITE_NOT_FOUND' });
+  await t.assert.rejects(() => getAttachment(db, file.id, users.outsider, storage), { status: 404, code: 'SITE_NOT_FOUND' });
+  for (const role of ['verifier', 'viewer']) {
     await t.assert.rejects(() => deleteAttachment(db, file.id, users[role], storage), { status: 403 });
   }
+  await t.assert.rejects(() => deleteAttachment(db, file.id, users.outsider, storage), { status: 404, code: 'SITE_NOT_FOUND' });
   t.assert.strictEqual(storage.calls.length, count);
   await deleteAttachment(db, file.id, users.editor, storage);
   t.assert.strictEqual(storage.objects.size, 0);
@@ -96,7 +99,9 @@ test('attachments reject invalid types, missing entities, malformed IDs and cros
     await t.assert.rejects(() => upload({ entity_type }), { status: 400 });
   }
   for (const entity_id of [randomUUID(), 'invalid', null]) await t.assert.rejects(() => upload({ entity_id }), { status: 400 });
-  await t.assert.rejects(() => upload({ entity_type: 'site', entity_id: other.id }), { status: 403 });
+  // The site entity names a site the caller is not a member of (F-22): the
+  // answer is the one for a site that does not exist.
+  await t.assert.rejects(() => upload({ entity_type: 'site', entity_id: other.id }), { status: 404, code: 'SITE_NOT_FOUND' });
   await t.assert.rejects(() => upload({ site_id: other.id }), { status: 403 });
   await db.run("INSERT INTO site_members VALUES (?, ?, 'owner')", other.id, users.owner.id);
   await t.assert.rejects(() => upload({ site_id: site.id, entity_type: 'site', entity_id: other.id }, users.owner), { status: 403 });
@@ -171,7 +176,8 @@ test('failed SQL insert rolls back and cleans storage; membership is checked aga
     await db.run('DELETE FROM site_members WHERE user_id = ?', users.editor.id);
     return head(key);
   };
-  await t.assert.rejects(() => upload(), { status: 403 });
+  // The membership is gone (F-22): the recheck answers as for a site that does not exist.
+  await t.assert.rejects(() => upload(), { status: 404, code: 'SITE_NOT_FOUND' });
   t.assert.strictEqual(storage.objects.size, 0);
 });
 
@@ -220,9 +226,11 @@ test('attachment HTTP routes enforce sessions/roles, stream bytes, list metadata
   const request = (path, options = {}) => invoke(server, path, { cookie: cookies.editor, ...options });
   const list = `/api/attachments?site_id=${site.id}&entity_type=task&entity_id=${input.entity_id}`;
   t.assert.strictEqual((await request('/api/attachments', { method: 'POST', body: input, cookie: undefined })).status, 401);
-  for (const role of ['viewer', 'verifier', 'outsider']) {
+  for (const role of ['viewer', 'verifier']) {
     t.assert.strictEqual((await request('/api/attachments', { method: 'POST', body: input, cookie: cookies[role] })).status, 403);
   }
+  // No membership (F-22): the answer is the one for a site that does not exist.
+  t.assert.strictEqual((await request('/api/attachments', { method: 'POST', body: input, cookie: cookies.outsider })).status, 404);
   const created = await request('/api/attachments', { method: 'POST', body: input });
   t.assert.strictEqual(created.status, 201);
   t.assert.strictEqual(created.body.content_sha256, sha(data));
@@ -241,11 +249,14 @@ test('attachment HTTP routes enforce sessions/roles, stream bytes, list metadata
     t.assert.deepStrictEqual((await request(list, { cookie: cookies[role] })).body, [created.body]);
   }
   for (const [route, method] of [[path, 'GET'], [path, 'DELETE'], [list, 'GET']]) {
-    t.assert.strictEqual((await request(route, { method, cookie: cookies.outsider })).status, 403);
+    // No membership (F-22): every route answers as for a site that does not exist.
+    const foreign = await request(route, { method, cookie: cookies.outsider });
+    t.assert.strictEqual(foreign.status, 404);
+    t.assert.strictEqual(foreign.body.code, 'SITE_NOT_FOUND');
     t.assert.strictEqual((await request(route, { method, cookie: undefined })).status, 401);
   }
   for (const role of ['verifier', 'viewer']) t.assert.strictEqual((await request(path, { method: 'DELETE', cookie: cookies[role] })).status, 403);
-  t.assert.strictEqual((await request(`/api/attachments?site_id=${other.id}`)).status, 403);
+  t.assert.strictEqual((await request(`/api/attachments?site_id=${other.id}`)).status, 404);
   t.assert.strictEqual((await request(path, { method: 'DELETE' })).status, 204);
   t.assert.strictEqual((await request(path)).status, 404);
   t.assert.deepStrictEqual((await request(list)).body, []);
@@ -264,12 +275,12 @@ test('attachment deletion in a shared demo site requires an owner or editor', as
   const server = createServer(db, { storage });
   const readRow = id => db.get('SELECT * FROM attachments WHERE id = ?', id);
   const remove = (id, cookie) => invoke(server, `/api/attachments/${id}`, { method: 'DELETE', cookie });
-  const assertDeleteDenied = async (t, id, cookie) => {
+  const assertDeleteDenied = async (t, id, cookie, status = 403, code = 'FORBIDDEN') => {
     const row = await readRow(id);
     const callsBefore = storage.calls.length;
     const response = await remove(id, cookie);
-    t.assert.strictEqual(response.status, 403);
-    t.assert.strictEqual(response.body.code, 'FORBIDDEN');
+    t.assert.strictEqual(response.status, status);
+    t.assert.strictEqual(response.body.code, code);
     t.assert.deepStrictEqual(await readRow(id), row);
     t.assert.deepStrictEqual(storage.calls.slice(callsBefore), []);
     t.assert.ok(storage.objects.has(row.storage_locator));
@@ -291,7 +302,8 @@ test('attachment deletion in a shared demo site requires an owner or editor', as
   });
   await t.test('editor from another site cannot delete the attachment', async t => {
     const file = await upload({}, users.viewer);
-    await assertDeleteDenied(t, file.id, cookies.outsider);
+    // No membership on this site (F-22): the answer is the one for a site that does not exist.
+    await assertDeleteDenied(t, file.id, cookies.outsider, 404, 'SITE_NOT_FOUND');
   });
   await t.test('site editor can delete the attachment', async t => {
     const file = await upload({}, users.viewer);
@@ -310,7 +322,7 @@ test('attachment HTTP validates input and accepts JSON above the ordinary 64 KiB
   for (const [extra, status] of [
     [{ entity_type: 'bad' }, 400], [{ entity_id: randomUUID() }, 400],
     [{ entity_id: 'not-a-uuid' }, 400], [{ site_id: other.id }, 403],
-    [{ entity_type: 'site', entity_id: other.id }, 403], [{ content_type: 'text/plain' }, 415],
+    [{ entity_type: 'site', entity_id: other.id }, 404], [{ content_type: 'text/plain' }, 415],
     [{ data_base64: 'bad!' }, 400], [{ data_base64: Buffer.alloc(MAX_ATTACHMENT_BYTES + 1).toString('base64') }, 413],
   ]) t.assert.strictEqual((await upload({ ...input, ...extra })).status, status);
   const large = Buffer.alloc(70000, 42);
@@ -353,7 +365,7 @@ test('S3 GET 404 becomes an HTTP 404 STORAGE_NOT_FOUND only after authorization 
   missing = true;
   const afterUpload = reads;
   const denied = await invoke(server, `/api/attachments/${created.body.id}`, { cookie: cookies.outsider });
-  t.assert.strictEqual(denied.status, 403);
+  t.assert.strictEqual(denied.status, 404);
   t.assert.strictEqual(reads, afterUpload);
   const response = await invoke(server, `/api/attachments/${created.body.id}`, { cookie: cookies.viewer });
   t.assert.strictEqual(response.status, 404);
@@ -387,9 +399,10 @@ test('HSE attachment HTTP role matrix, minimal read audit and mixed-site listing
   const server = createServer(db, { storage });
   const scoped = `/api/attachments?site_id=${site.id}&entity_type=hse_event&entity_id=${event.id}`;
   const files = [];
+  // No membership (F-22): the outsider is answered as for a site that does not exist.
   for (const role of ['owner', 'editor', 'verifier', 'viewer', 'outsider']) {
     const created = await invoke(server, '/api/attachments', { method: 'POST', body: input, cookie: cookies[role] });
-    t.assert.strictEqual(created.status, ['owner', 'editor'].includes(role) ? 201 : 403, role);
+    t.assert.strictEqual(created.status, ['owner', 'editor'].includes(role) ? 201 : role === 'outsider' ? 404 : 403, role);
     if (created.status === 201) files.push(created.body);
   }
   t.assert.strictEqual(storage.objects.size, 2);
@@ -399,12 +412,12 @@ test('HSE attachment HTTP role matrix, minimal read audit and mixed-site listing
   for (const role of ['owner', 'editor', 'verifier', 'viewer', 'outsider']) {
     const allowed = ['owner', 'editor', 'verifier'].includes(role);
     const list = await invoke(server, scoped, { cookie: cookies[role] });
-    t.assert.strictEqual(list.status, allowed ? 200 : 403, role);
+    t.assert.strictEqual(list.status, allowed ? 200 : role === 'outsider' ? 404 : 403, role);
     // Both uploads can share the same created_at, so the server orders by created_at then id:
     // compare by id, not by insertion order.
     if (allowed) t.assert.deepStrictEqual([...list.body].sort((a, b) => a.id.localeCompare(b.id)), [...files].sort((a, b) => a.id.localeCompare(b.id)));
     const response = await invoke(server, path, { cookie: cookies[role] });
-    t.assert.strictEqual(response.status, allowed ? 200 : 403, role);
+    t.assert.strictEqual(response.status, allowed ? 200 : role === 'outsider' ? 404 : 403, role);
     if (allowed) t.assert.deepStrictEqual(response.raw, data);
   }
   const audit = await invoke(server, `/api/audit-events?site_id=${site.id}&entity_type=hse_event&entity_id=${event.id}`, { cookie: cookies.verifier });
@@ -520,9 +533,10 @@ test('inspection attachments accept writer uploads and authorized HSE reads with
   const server = createServer(db, { storage });
   const scoped = `/api/attachments?site_id=${site.id}&entity_type=hse_inspection&entity_id=${inspection.id}`;
   const files = [];
+  // No membership (F-22): the outsider is answered as for a site that does not exist.
   for (const role of ['owner', 'editor', 'verifier', 'viewer', 'outsider']) {
     const response = await invoke(server, '/api/attachments', { method: 'POST', body: input, cookie: cookies[role] });
-    t.assert.strictEqual(response.status, ['owner', 'editor'].includes(role) ? 201 : 403, role);
+    t.assert.strictEqual(response.status, ['owner', 'editor'].includes(role) ? 201 : role === 'outsider' ? 404 : 403, role);
     if (response.status === 201) files.push(response.body);
   }
   const path = `/api/attachments/${files[0].id}`;
@@ -530,10 +544,10 @@ test('inspection attachments accept writer uploads and authorized HSE reads with
   for (const role of ['owner', 'editor', 'verifier', 'viewer', 'outsider']) {
     const allowed = ['owner', 'editor', 'verifier'].includes(role);
     const list = await invoke(server, scoped, { cookie: cookies[role] });
-    t.assert.strictEqual(list.status, allowed ? 200 : 403, role);
+    t.assert.strictEqual(list.status, allowed ? 200 : role === 'outsider' ? 404 : 403, role);
     if (allowed) t.assert.deepStrictEqual(list.body.map(row => row.id).sort(), files.map(row => row.id).sort());
     const response = await invoke(server, path, { cookie: cookies[role] });
-    t.assert.strictEqual(response.status, allowed ? 200 : 403, role);
+    t.assert.strictEqual(response.status, allowed ? 200 : role === 'outsider' ? 404 : 403, role);
     if (allowed) {
       t.assert.strictEqual(response.complete, true);
       t.assert.deepStrictEqual(response.raw, data);
@@ -575,7 +589,11 @@ test('inspection attachments disappear from lists when inspection site differs a
       t.assert.strictEqual(response.status, allowed ? 200 : 403);
       if (allowed) t.assert.deepStrictEqual(response.body, []);
     }
-    t.assert.strictEqual((await invoke(server, `/api/attachments/${file.id}`, { cookie: cookies[role] })).status, 403);
+    // The inspection now belongs to the other site: a member of both sees the
+    // mismatch, a caller with no membership there is answered as for a site
+    // that does not exist (F-22).
+    t.assert.strictEqual((await invoke(server, `/api/attachments/${file.id}`, { cookie: cookies[role] })).status,
+      role === 'owner' ? 403 : 404);
   }
   t.assert.strictEqual(storage.calls.length, calls);
   t.assert.strictEqual(storage.objects.size, 1);
@@ -611,7 +629,9 @@ test('inspection attachments reuse validation and recheck site after storage rou
     await db.run('UPDATE hse_inspections SET site_id = ? WHERE id = ?', other.id, inspection.id);
     return head(key);
   };
-  await t.assert.rejects(() => upload(), { status: 403 });
+  // The inspection now belongs to a site the caller is not a member of (F-22):
+  // the recheck answers as for a site that does not exist.
+  await t.assert.rejects(() => upload(), { status: 404, code: 'SITE_NOT_FOUND' });
   t.assert.deepStrictEqual(await db.all('SELECT * FROM attachments'), []);
   t.assert.strictEqual(storage.objects.size, 0);
 });

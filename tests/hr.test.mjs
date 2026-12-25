@@ -211,13 +211,14 @@ for (const driver of ['sqlite', 'pg']) test(`HR ${driver}: Employees and Work Da
     t.assert.strictEqual((await request('/api/employees/import', { method: 'POST', cookie: auth.cookies.owner, body: {} })).status, 400);
     t.assert.strictEqual((await request('/api/employees/invalid', { cookie: auth.cookies.viewer })).status, 404);
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', site.id, auth.users.viewer.id);
+    // The membership is gone (F-22): every answer is the one for a site that does not exist.
     for (const path of [listPath, daysPath, detailPath]) {
       const response = await request(path, { cookie: auth.cookies.viewer });
-      t.assert.strictEqual(response.status, 403);
-      t.assert.strictEqual(response.body.code, 'FORBIDDEN');
+      t.assert.strictEqual(response.status, 404);
+      t.assert.strictEqual(response.body.code, 'SITE_NOT_FOUND');
     }
     const other = await createSite(db, { code: randomUUID(), name: 'Synthetic unrelated site' });
-    t.assert.strictEqual((await request('/api/employees/import', { method: 'POST', cookie: auth.cookies.owner, body: { site_id: other.id } })).status, 403);
+    t.assert.strictEqual((await request('/api/employees/import', { method: 'POST', cookie: auth.cookies.owner, body: { site_id: other.id } })).status, 404);
     for (const path of [listPath, detailPath, daysPath]) t.assert.strictEqual((await request(path, { method: 'PATCH', cookie: auth.cookies.owner, body: {} })).status, 404);
   });
 

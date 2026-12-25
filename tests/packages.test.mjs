@@ -109,8 +109,9 @@ for (const driver of ['sqlite', 'pg']) test(`packages ${driver === 'pg' ? 'PGlit
     await db.run('INSERT INTO site_members VALUES (?, ?, ?)', sales.id, users.editor.id, 'editor');
     // The existing editor has sales access but no membership at the procurement site.
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, users.editor.id);
-    for (const call of calls(users.editor)) await t.assert.rejects(call, { status: 403 });
-    for (const call of calls(salesUser)) await t.assert.rejects(call, { status: 403 });
+    // No membership (F-22): the answer is the one for a site that does not exist.
+    for (const call of calls(users.editor)) await t.assert.rejects(call, { status: 404, code: 'SITE_NOT_FOUND' });
+    for (const call of calls(salesUser)) await t.assert.rejects(call, { status: 404, code: 'SITE_NOT_FOUND' });
   });
 
   await t.test('validates input, precision, identifiers and missing packages', async t => {

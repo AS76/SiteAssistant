@@ -291,7 +291,8 @@ test('restriction blocks password, session, reset and authority while preserving
     id: user.id, email: user.email, session_id: injected.id,
   }, { password: PASSWORD }, { limiter: createLoginLimiter() }), { code: 'REAUTHENTICATION_FAILED' });
   await assert.rejects(updateLanguage(db, user.id, 'it'), { code: 'AUTH_REQUIRED' });
-  await assert.rejects(requireRole(db, site.id, { id: user.id }, ['owner']), { code: 'FORBIDDEN' });
+  // The marker hides the membership (F-22): the gate answers as for a site that does not exist.
+  await assert.rejects(requireRole(db, site.id, { id: user.id }, ['owner']), { code: 'SITE_NOT_FOUND' });
   assert.equal(await moduleAllowed(db, site.id, { id: user.id }, 'tasks'), false);
   assert.deepEqual(await db.all('SELECT site_id FROM accessible_site_members WHERE user_id = ?', user.id), []);
   assert.equal(await canManageInvitations(db, user.id), false);

@@ -584,7 +584,8 @@ for (const driver of ['sqlite', 'pg']) {
       checked(t, await propose(a, await b.task()), 404, 'TASK_NOT_FOUND');
       t.assert.strictEqual((await db.all('SELECT * FROM weekly_commitments WHERE site_id = ?', a.site.id)).length, 0);
       // An account outside A cannot read A's week.
-      checked(t, await ppc(a, WEEK, outsiderCookie), 403, 'FORBIDDEN');
+      // No membership on A (F-22): the answer is the one for a site that does not exist.
+      checked(t, await ppc(a, WEEK, outsiderCookie), 404, 'SITE_NOT_FOUND');
       const snapshot = checked(t, await publish(a), 201);
       t.assert.strictEqual(snapshot.item_count, 0);
       const result = checked(t, await ppc(a), 200);
@@ -620,8 +621,9 @@ for (const driver of ['sqlite', 'pg']) {
       const b = await fixture('read gates B');
       const proposal = checked(t, await propose(a, await a.task()), 201);
       // An outsider cannot read either endpoint.
-      checked(t, await request(`/api/sites/${a.site.id}/commitments`, { cookie: outsiderCookie }), 403, 'FORBIDDEN');
-      checked(t, await request(`/api/sites/${a.site.id}/commitments/${proposal.id}`, { cookie: outsiderCookie }), 403, 'FORBIDDEN');
+      // No membership on A (F-22): the answer is the one for a site that does not exist.
+      checked(t, await request(`/api/sites/${a.site.id}/commitments`, { cookie: outsiderCookie }), 404, 'SITE_NOT_FOUND');
+      checked(t, await request(`/api/sites/${a.site.id}/commitments/${proposal.id}`, { cookie: outsiderCookie }), 404, 'SITE_NOT_FOUND');
       // A viewer can read the list and the detail.
       const list = checked(t, await a.send('', { cookie: a.cookies.viewer }), 200);
       t.assert.equal(Array.isArray(list), true);
@@ -951,7 +953,8 @@ for (const driver of ['sqlite', 'pg']) {
 
       // The module gates the reads and writes like the rest of the lookahead.
       checked(t, await add({ kind: 'access', label: 'Viewer' }, a.cookies.viewer), 403, 'FORBIDDEN');
-      checked(t, await a.send(`/${commitment.id}/constraints`, { cookie: outsiderCookie }), 403, 'FORBIDDEN');
+      // No membership on A (F-22): the answer is the one for a site that does not exist.
+      checked(t, await a.send(`/${commitment.id}/constraints`, { cookie: outsiderCookie }), 404, 'SITE_NOT_FOUND');
       checked(t, await b.send(`/${other.id}/constraints/${first.id}`, { method: 'DELETE', cookie: b.cookies.owner }), 404,
         'CONSTRAINT_NOT_FOUND');
       checked(t, await b.send(`/${commitment.id}/constraints/${first.id}`, { method: 'DELETE', cookie: b.cookies.owner }), 404,

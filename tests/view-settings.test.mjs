@@ -75,8 +75,9 @@ for (const driver of ['sqlite', 'pg']) test(`Saved views ${driver}`, async t => 
     }
     await other.create({ shared: true });
     t.assert.strictEqual((await f.list()).length, 1);
-    await t.assert.rejects(other.list(users.owner), error(403, 'VIEW_FORBIDDEN'));
-    await t.assert.rejects(other.create({}, users.owner), error(403, 'VIEW_FORBIDDEN'));
+    // No membership on the other site (F-22): the answer is the one for a site that does not exist.
+    await t.assert.rejects(other.list(users.owner), error(404, 'VIEW_NOT_FOUND'));
+    await t.assert.rejects(other.create({}, users.owner), error(404, 'VIEW_NOT_FOUND'));
     await t.assert.rejects(f.create({}, users.viewer), error(403, 'VIEW_FORBIDDEN'));
   });
 
@@ -126,8 +127,8 @@ for (const driver of ['sqlite', 'pg']) test(`Saved views ${driver}`, async t => 
       }
     }
     const other = await fixture(['editor']), view = await other.create({ shared: true });
-    await t.assert.rejects(updateView(db, view.id, { shared: false }, users.owner), error(403, 'VIEW_FORBIDDEN'));
-    await t.assert.rejects(deleteView(db, view.id, users.owner), error(403, 'VIEW_FORBIDDEN'));
+    await t.assert.rejects(updateView(db, view.id, { shared: false }, users.owner), error(404, 'VIEW_NOT_FOUND'));
+    await t.assert.rejects(deleteView(db, view.id, users.owner), error(404, 'VIEW_NOT_FOUND'));
   });
 
   await t.test('delete by view owner or site owner; missing views return 404', async t => {
@@ -147,8 +148,9 @@ for (const driver of ['sqlite', 'pg']) test(`Saved views ${driver}`, async t => 
     await t.assert.rejects(f.create({ name: 'Another' }), error(403, 'VIEW_FORBIDDEN'));
     t.assert.strictEqual((await updateView(db, view.id, { shared: true }, users.editor)).shared, true);
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, users.editor.id);
-    await t.assert.rejects(updateView(db, view.id, { shared: false }, users.editor), error(403, 'VIEW_FORBIDDEN'));
-    await t.assert.rejects(deleteView(db, view.id, users.editor), error(403, 'VIEW_FORBIDDEN'));
+    // The membership is gone (F-22): the answer is the one for a site that does not exist.
+    await t.assert.rejects(updateView(db, view.id, { shared: false }, users.editor), error(404, 'VIEW_NOT_FOUND'));
+    await t.assert.rejects(deleteView(db, view.id, users.editor), error(404, 'VIEW_NOT_FOUND'));
   });
 
   await t.test('invalid inputs and UTF-8 payload boundary apply to create and patch', async t => {
