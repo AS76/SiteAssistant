@@ -217,6 +217,20 @@ export const weeklyCommitmentPayload = input => {
   }
   return result;
 };
+// The preconditions of a commitment (F-12a): snake_case on the wire, camelCase
+// for the UI, and only the fields the caller supplied travel.
+export const weeklyConstraintFromApi = row => row ? camelRecord(row) : row;
+const weeklyConstraintFields = {
+  kind: 'kind', refKind: 'ref_kind', refId: 'ref_id', label: 'label', note: 'note',
+};
+export const weeklyConstraintPayload = input => {
+  const result = {};
+  for (const [camel, wire] of Object.entries(weeklyConstraintFields)) {
+    if (Object.hasOwn(input, camel)) result[wire] = input[camel];
+    else if (Object.hasOwn(input, wire)) result[wire] = input[wire];
+  }
+  return result;
+};
 // The PPC row is mostly camelCase already; the counters of cancellations and
 // of the additions after publication are rebuilt as explicit objects.
 export const weeklyPpcFromApi = row => {
@@ -857,6 +871,18 @@ export function createApi({ baseUrl = DEFAULT_BASE_URL, fetchImpl = globalThis.f
     publishWeek: async (siteId, weekStart, idempotencyKey) => request(
       `/api/sites/${encodeURIComponent(siteId)}/commitments/weeks/${encodeURIComponent(weekStart)}/publish`,
       {}, { idempotencyKey }),
+    // The constraints of one commitment, nested like the other acts on it. The
+    // add carries the caller-supplied Idempotency-Key, like every other write
+    // of the module; the remove is a plain DELETE and is never retried.
+    listCommitmentConstraints: async (siteId, commitmentId) => (await request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments/${encodeURIComponent(commitmentId)}/constraints`))
+      .map(weeklyConstraintFromApi),
+    addCommitmentConstraint: async (siteId, commitmentId, input, idempotencyKey) => weeklyConstraintFromApi(await request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments/${encodeURIComponent(commitmentId)}/constraints`,
+      weeklyConstraintPayload(input), { idempotencyKey })),
+    removeCommitmentConstraint: async (siteId, commitmentId, constraintId) => camelRecord(await request(
+      `/api/sites/${encodeURIComponent(siteId)}/commitments/${encodeURIComponent(commitmentId)}/constraints/${encodeURIComponent(constraintId)}`,
+      undefined, { method: 'DELETE' })),
     // Cross-module exceptions dashboard: read-only aggregate, online only.
     // Query parameters are snake_case on the wire and validated by the server.
     getExceptions: (params = {}) => request(`/api/exceptions${query(wireFilters(params))}`),

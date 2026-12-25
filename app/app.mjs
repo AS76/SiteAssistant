@@ -48,7 +48,7 @@ import {
   normalizeCommitment, normalizeWeekPpc,
   weeklyPpcMarkup, weeklyWeekNavMarkup, weeklyLookaheadMarkup, weeklyListMarkup,
   weeklyDetailMarkup, weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
-  weeklyErrorMessage,
+  weeklyConstraintFieldState, weeklyConstraintInput, weeklyErrorMessage, weeklyConstraintErrorMessage,
 } from './weekly-commitments-ui.mjs';
 import {
   exceptionsContentMarkup,
@@ -4552,8 +4552,9 @@ async function loadItpPoints(selected, filters) {
 // ---------------------------------------------------------------------------
 // Lookahead: the view lists the commitments of the selected week and of the
 // lookahead window (3-6 weeks, default 4), plus the PPC of each week. Slice B
-// adds the proposal/take/outcome/publish actions; every mutation stays online
-// and carries a per-form Idempotency-Key.
+// adds the proposal/take/outcome/publish actions; F-12b adds the constraints of
+// the commitment in its detail. Every mutation stays online and carries a
+// per-form Idempotency-Key.
 // ---------------------------------------------------------------------------
 
 function lookaheadViewContext(extra = {}) {
@@ -4689,6 +4690,48 @@ function weeklyActionLabelKey(action) {
       : action === 'mancato' ? 'weeklyActionMancato' : 'weeklyActionAnnullato';
 }
 
+// The reference fields of the constraint form follow the chosen kind: only the
+// records that kind may name stay selectable, the identifier is required when
+// the constraint names a record, the label when the kind has no record at all.
+// The server applies the same rules to the request.
+function syncWeeklyConstraintFields(form) {
+  const refKindSelect = form.elements?.ref_kind;
+  const state = weeklyConstraintFieldState(String(form.elements?.kind?.value ?? ''), String(refKindSelect?.value ?? ''));
+  if (refKindSelect) {
+    for (const option of refKindSelect.options ?? []) {
+      option.disabled = option.value !== '' && !state.refKinds.includes(option.value);
+    }
+    if (refKindSelect.value !== state.refKind) refKindSelect.value = state.refKind;
+  }
+  for (const field of form.querySelectorAll?.('[data-constraint-ref]') ?? []) field.hidden = !state.showsRef;
+  if (form.elements?.ref_id) form.elements.ref_id.required = state.refIdRequired;
+  if (form.elements?.label) form.elements.label.required = state.labelRequired;
+}
+
+// Removing a constraint is an explicit act on the commitment in the detail:
+// the button only exists on a constraint that the week did not freeze, and a
+// refusal means the detail in the page is stale (the week froze it meanwhile,
+// or it is already gone), so it is read again before saying why.
+async function removeLookaheadConstraint(commitmentId, constraintId) {
+  if (offline || !navigator.onLine) return toast(t('coreOnlineOnly'));
+  if (!weeklyCanPropose(role(), false) || !moduleVisible('lookahead')) return toast(t('forbidden'));
+  const selected = siteId;
+  try {
+    await freshApi.removeCommitmentConstraint(selected, commitmentId, constraintId);
+    lookaheadDetailNotice = '';
+    invalidateLookahead(selected);
+    if (siteId !== selected) return;
+    if (view === 'lookahead') render();
+    toast(t('weeklyConstraintRemoved'));
+  } catch (error) {
+    if (error?.status === 404 || error?.status === 409) {
+      invalidateLookahead(selected);
+      if (siteId === selected && view === 'lookahead') render();
+    }
+    toast(weeklyConstraintErrorMessage(error, t));
+  }
+}
+
 async function showLookaheadCreate() {
   if (offline || !navigator.onLine) return toast(t('coreOnlineOnly'));
   if (!weeklyCanPropose(role(), false) || !moduleVisible('lookahead')) return toast(t('forbidden'));
@@ -4803,9 +4846,10 @@ async function submitWeeklyForm(form) {
     invalidateLookahead(selected);
     if (typeof invalidateExceptionsCache === 'function') invalidateExceptionsCache();
     if (siteId !== selected) return row;
-    if (modalStamp === modalVersion) closeModal();
+    // The constraint form lives in the detail, not in a dialog: nothing to close.
+    if (kind !== 'constraint' && modalStamp === modalVersion) closeModal();
     if (view === 'lookahead') render();
-    toast(t(kind === 'create' ? 'weeklyCreated' : 'weeklySaved'));
+    toast(t(kind === 'create' ? 'weeklyCreated' : kind === 'constraint' ? 'weeklyConstraintAdded' : 'weeklySaved'));
     return row;
   };
   const reloadOnConflict = async error => {
@@ -4837,6 +4881,16 @@ async function submitWeeklyForm(form) {
     }
     if (!input.taskId || !input.result || !input.criterion) throw new Error('invalidData');
     const row = await freshApi.createCommitment(selected, input, key);
+    await finish(row);
+    return row;
+  }
+  if (kind === 'constraint') {
+    if (!weeklyCanPropose(role(), offlineNow) || !moduleVisible('lookahead')) throw new Error('forbidden');
+    // Only what the chosen kind asks for travels: a reference as a pair, the
+    // label and the note when they are written. The server validates the rest.
+    const input = weeklyConstraintInput(data);
+    if (!input || !id) throw new Error('invalidData');
+    const row = await freshApi.addCommitmentConstraint(selected, id, input, key);
     await finish(row);
     return row;
   }
@@ -9978,6 +10032,7 @@ document.addEventListener('click', event => {
     'lookahead-action-mantenuto': () => { void openLookaheadAction(id, 'mantenuto'); },
     'lookahead-action-mancato': () => { void openLookaheadAction(id, 'mancato'); },
     'lookahead-action-annullato': () => { void openLookaheadAction(id, 'annullato'); },
+    'lookahead-constraint-remove': () => { void removeLookaheadConstraint(target.dataset.commitment, id); },
     'itp-clear-filters': () => { itpFilters = { status: '', type: '' }; render(); },
     'punch-new': () => {
       const kind = target.dataset.punchKind;
@@ -10328,7 +10383,8 @@ document.addEventListener('submit', async event => {
     form.dataset.saving = 'true';
     const submit = form.querySelector('[type=submit]');
     if (submit) submit.disabled = true;
-    const format = error => weeklyErrorMessage(error, t);
+    const format = error => form.dataset.weeklyForm === 'constraint'
+      ? weeklyConstraintErrorMessage(error, t) : weeklyErrorMessage(error, t);
     try { await submitWeeklyForm(form); }
     catch (error) {
       if (form.isConnected) formError(form, error, format);
@@ -10674,6 +10730,10 @@ $('#modal').addEventListener('cancel', event => {
   modalVersion++;
 });
 document.addEventListener('change', async event => {
+  // The fields of the constraint form depend on its kind: they follow the
+  // selection inside the form, wherever the form is rendered.
+  const constraintForm = event.target.closest?.('form[data-weekly-form="constraint"]');
+  if (constraintForm) syncWeeklyConstraintFields(constraintForm);
   if (event.target.matches('#tool-company-decide [name=decision]')) {
     for (const panel of event.target.form.querySelectorAll('[data-company-decision]')) {
       panel.hidden = !panel.dataset.companyDecision.split(' ').includes(event.target.value);

@@ -24,6 +24,21 @@ export const WEEKLY_VERIFY_ROLES = Object.freeze(['owner', 'verifier']);
 export const WEEKLY_TRANSCRIBE_ROLES = Object.freeze(['owner', 'editor', 'demo_user']);
 export const WEEKLY_ACTIONS = Object.freeze(['take', 'mantenuto', 'mancato', 'annullato']);
 export const WEEKLY_NOTE_REQUIRED_REASONS = Object.freeze(['other', 'to_determine']);
+// The preconditions of a promise (F-12a contract). A material line and an ITP
+// hold always name their record; a resource names an asset, a team or a
+// company, or only a label; an access condition is a label, because no record
+// describes it. The server stays the authority on every rule.
+export const WEEKLY_CONSTRAINT_KINDS = Object.freeze(['material', 'access', 'hold', 'resource']);
+export const WEEKLY_CONSTRAINT_REFS = Object.freeze({
+  material: Object.freeze(['purchase_order_item']),
+  access: Object.freeze([]),
+  hold: Object.freeze(['itp_point']),
+  resource: Object.freeze(['asset', 'team', 'company']),
+});
+export const WEEKLY_CONSTRAINT_REF_KINDS = Object.freeze(['purchase_order_item', 'itp_point', 'asset', 'team', 'company']);
+// A hold point blocks the progress: its chip carries a glyph from the same
+// vocabulary as the status chips, next to the word, never as the only channel.
+const WEEKLY_CONSTRAINT_GLYPHS = Object.freeze({ hold: '◆' });
 
 // ---------------------------------------------------------------------------
 // Date helpers (weeks start on Monday, the rule of server/operational-day.mjs)
@@ -68,11 +83,17 @@ const eventKeys = Object.freeze({
   proposed: 'weeklyEventProposed', taken: 'weeklyEventTaken', kept: 'weeklyEventKept',
   missed: 'weeklyEventMissed', cancelled: 'weeklyEventCancelled', published: 'weeklyEventPublished',
 });
+const constraintKindKeys = Object.freeze(Object.fromEntries(
+  WEEKLY_CONSTRAINT_KINDS.map(kind => [kind, `weeklyConstraintKind_${kind}`])));
+const constraintRefKeys = Object.freeze(Object.fromEntries(
+  WEEKLY_CONSTRAINT_REF_KINDS.map(ref => [ref, `weeklyConstraintRef_${ref}`])));
 
 export const weeklyStatusKey = status => statusKeys[status] ?? 'weeklyStatusUnknown';
 export const weeklyReasonKey = code => reasonKeys[code] ?? 'weeklyReasonOther';
 export const weeklyFormKey = form => formKeys[form] ?? 'weeklyFormAttachment';
 export const weeklyEventKey = action => eventKeys[action] ?? 'weeklyEventPublished';
+export const weeklyConstraintKindKey = kind => Object.hasOwn(constraintKindKeys, kind)
+  ? constraintKindKeys[kind] : 'weeklyConstraintKindUnknown';
 
 // ---------------------------------------------------------------------------
 // Normalizers (snake_case wire rows or camelCase client rows)
@@ -93,6 +114,25 @@ export function normalizeCommitmentEvent(row) {
     reasonCode: pick(row, 'reasonCode', 'reason_code'),
     reasonNote: pick(row, 'reasonNote', 'reason_note'),
     source: pick(row, 'source', 'source'),
+  };
+}
+
+export function normalizeCommitmentConstraint(row) {
+  if (!row) return null;
+  return {
+    id: pick(row, 'id', 'id'),
+    commitmentId: pick(row, 'commitmentId', 'commitment_id'),
+    kind: pick(row, 'kind', 'kind'),
+    refKind: pick(row, 'refKind', 'ref_kind'),
+    refId: pick(row, 'refId', 'ref_id'),
+    label: pick(row, 'label', 'label'),
+    refLabel: pick(row, 'refLabel', 'ref_label'),
+    displayLabel: pick(row, 'displayLabel', 'display_label'),
+    note: pick(row, 'note', 'note'),
+    createdBy: pick(row, 'createdBy', 'created_by'),
+    createdAt: pick(row, 'createdAt', 'created_at'),
+    // Only an explicit true is frozen; the server refuses the removal anyway.
+    frozen: row.frozen === true,
   };
 }
 
@@ -130,6 +170,7 @@ export function normalizeCommitment(row) {
     taskStatus: pick(row, 'taskStatus', 'task_status'),
     taskCompany: pick(row, 'taskCompany', 'task_company'),
     events: Array.isArray(row?.events) ? row.events.map(normalizeCommitmentEvent).filter(Boolean) : [],
+    constraints: Array.isArray(row?.constraints) ? row.constraints.map(normalizeCommitmentConstraint).filter(Boolean) : [],
   };
 }
 
@@ -237,6 +278,18 @@ export function weeklyInstantLabel(value, { language = 'it', timeZone } = {}) {
   return new Intl.DateTimeFormat(locale, options).format(parsed);
 }
 
+// The promised day is a calendar day, never an instant: it is shown as written,
+// in UTC so no time zone can move it to the day before or after. A day that
+// does not exist (2026-02-31) is not a day and is not shown as another one.
+export function weeklyDayLabel(value, { language = 'it' } = {}) {
+  const raw = String(value ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return '—';
+  const parsed = new Date(`${raw}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) return '—';
+  const locale = language === 'it' ? 'it-IT' : 'en-GB';
+  return new Intl.DateTimeFormat(locale, { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(parsed);
+}
+
 // Every i18n key the module (and its view) may need.
 export const weeklyMessageKeys = Object.freeze([
   'lookahead', 'lookaheadSub', 'lookaheadReload', 'lookaheadBack',
@@ -273,6 +326,19 @@ export const weeklyMessageKeys = Object.freeze([
   'weeklyConfirmedAt', 'weeklyConfirmedAtHint', 'weeklyConfirmationSource',
   'weeklyReasonCode', 'weeklyChooseReason', 'weeklyReasonNote', 'weeklyReasonNoteRequired',
   'weeklyTakerBlocked', 'weeklyReadOnly', 'weeklyOpenTaken', 'weeklyConflictReloaded',
+  'weeklyConstraints', 'weeklyConstraintsEmpty', 'weeklyConstraintKind', 'weeklyConstraintChooseKind',
+  'weeklyConstraintKind_material', 'weeklyConstraintKind_access', 'weeklyConstraintKind_hold',
+  'weeklyConstraintKind_resource', 'weeklyConstraintKindUnknown',
+  'weeklyConstraintFrozen', 'weeklyConstraintFrozenHint', 'weeklyConstraintRemove',
+  'weeklyConstraintAdded', 'weeklyConstraintRemoved', 'weeklyConstraintNew',
+  'weeklyConstraintRefKind', 'weeklyConstraintRefNone',
+  'weeklyConstraintRef_purchase_order_item', 'weeklyConstraintRef_itp_point', 'weeklyConstraintRef_asset',
+  'weeklyConstraintRef_team', 'weeklyConstraintRef_company',
+  'weeklyConstraintRefId', 'weeklyConstraintRefIdHint', 'weeklyConstraintLabel', 'weeklyConstraintLabelHint',
+  'weeklyConstraintNote', 'weeklyConstraintFormHint',
+  'weeklyErrorConstraintNotFound', 'weeklyErrorConstraintRefNotFound', 'weeklyErrorConstraintLimitReached',
+  'weeklyErrorConstraintDuplicate', 'weeklyErrorConstraintFrozen', 'weeklyErrorCommitmentOutsideHorizon',
+  'weeklyErrorServerDetail',
   'loading', 'coreOnlineOnly', 'coreOnlineHint', 'coreUnknown', 'invalidData', 'forbidden', 'apiError',
 ]);
 
@@ -329,9 +395,10 @@ function statusBadgeMarkup(item, ctx) {
 function eventMarkup(event, ctx) {
   const { t, esc } = context(ctx);
   const label = t(weeklyEventKey(event?.action));
+  const at = event?.at || '';
   return `<li class="weekly-event">
     <div class="weekly-event-head"><strong>${esc(label)}</strong>
-      <time datetime="${esc(event?.at || '')}">${esc(event?.at || '—')}</time></div>
+      <time datetime="${esc(at)}">${esc(weeklyInstantLabel(at, ctx))}</time></div>
     ${event?.reasonCode ? `<p class="weekly-event-reason">${esc(t(weeklyReasonKey(event.reasonCode)))}</p>` : ''}
     ${event?.reasonNote ? `<p class="weekly-event-note">${esc(event.reasonNote)}</p>` : ''}
   </li>`;
@@ -356,10 +423,11 @@ ${list.map(item => `<li class="weekly-row" data-commitment-id="${esc(item.id)}">
       ${statusBadgeMarkup(item, normalized)}
     </span>
     <span class="weekly-row-meta">
-      <span>${esc(item.promisedDay || '—')}</span>
-      <span>${esc(item.deadlineAt || '—')}</span>
+      <time class="weekly-row-day" datetime="${esc(item.promisedDay || '')}">${esc(weeklyDayLabel(item.promisedDay, normalized))}</time>
+      <time class="weekly-row-deadline" datetime="${esc(item.deadlineAt || '')}">${esc(weeklyInstantLabel(item.deadlineAt, normalized))}</time>
       ${item.statusReasonCode ? `<span>${esc(t(weeklyReasonKey(item.statusReasonCode)))}</span>` : ''}
     </span>
+    ${weeklyConstraintCountMarkup(item, normalized)}
     <span class="weekly-row-criterion">${esc(item.criterion || '—')}</span>
   </button>
 </li>`).join('')}
@@ -380,8 +448,8 @@ export function weeklyDetailMarkup(row, ctx = {}) {
   parts.push('<dl class="detail-grid weekly-detail-meta">');
   const rows = [
     [t(weeklyStatusKey(item.status)), statusBadgeMarkup(item, normalized)],
-    [t('weeklyPromisedDay'), esc(item.promisedDay || '—')],
-    [t('weeklyDeadline'), esc(item.deadlineAt || '—')],
+    [t('weeklyPromisedDay'), `<time class="weekly-detail-day" datetime="${esc(item.promisedDay || '')}">${esc(weeklyDayLabel(item.promisedDay, normalized))}</time>`],
+    [t('weeklyDeadline'), `<time class="weekly-detail-deadline" datetime="${esc(item.deadlineAt || '')}">${esc(weeklyInstantLabel(item.deadlineAt, normalized))}</time>`],
     [t('weeklyResponsible'), esc([item.responsibleKind, item.responsibleName].filter(Boolean).join(' · ') || '—')],
     [t('weeklyTaskStatus'), esc(item.taskStatus || '—')],
   ];
@@ -408,6 +476,20 @@ export function weeklyDetailMarkup(row, ctx = {}) {
   } else if (normalized.role) {
     parts.push(`<p class="note weekly-readonly" role="note">${esc(t('weeklyReadOnly'))}</p>`);
   }
+  parts.push('<div class="weekly-constraints">');
+  parts.push(`<h4>${esc(t('weeklyConstraints'))}</h4>`);
+  if (!item.constraints.length) {
+    parts.push(`<p class="note weekly-constraints-empty">${esc(t('weeklyConstraintsEmpty'))}</p>`);
+  } else {
+    parts.push(`<ul class="weekly-timeline weekly-constraint-list">${weeklyConstraintsMarkup(item, normalized)}</ul>`);
+    if (item.constraints.some(constraint => constraint.frozen)) {
+      parts.push(`<p class="note weekly-constraints-frozen">${esc(t('weeklyConstraintFrozenHint'))}</p>`);
+    }
+  }
+  if (weeklyCanPropose(normalized.role, normalized.offline)) {
+    parts.push(weeklyConstraintFormMarkup(item, normalized));
+  }
+  parts.push('</div>');
   const events = item.events || [];
   if (!events.length) {
     parts.push(`<p class="note">${esc(t('weeklyNoEvents'))}</p>`);
@@ -448,6 +530,138 @@ function formTextarea(t, id, name, labelKey, value = '', { required = false, ful
 function formInput(t, id, name, labelKey, value = '', { type = 'text', required = false, full = false, max = 300, hint = '' } = {}) {
   return `<label class="field${full ? ' full' : ''}" for="${escapeHtml(id)}"><span>${escapeHtml(t(labelKey))}${required ? ' *' : ''}</span>
     <input id="${escapeHtml(id)}" name="${escapeHtml(name)}" type="${escapeHtml(type)}" maxlength="${max}"${required ? ' required' : ''} value="${escapeHtml(value ?? '')}">${hint ? `<small>${escapeHtml(t(hint))}</small>` : ''}</label>`;
+}
+
+// ---------------------------------------------------------------------------
+// Constraints (F-12b): the preconditions of a promise
+// ---------------------------------------------------------------------------
+
+// The name of a constraint is what the server resolved: its explicit label or,
+// without one, the label of the record it names. A member without the module of
+// that record reads neither, and the constraint has no name to show.
+function constraintLabel(constraint) {
+  return constraint.displayLabel ?? constraint.label ?? constraint.refLabel ?? '';
+}
+
+function constraintGlyphMarkup(kind) {
+  const glyph = WEEKLY_CONSTRAINT_GLYPHS[kind];
+  return glyph ? `<span class="badge-glyph" aria-hidden="true">${glyph}</span> ` : '';
+}
+
+function constraintKindBadgeMarkup(kind, t, esc) {
+  return `<span class="badge weekly-constraint-kind weekly-constraint-kind-${esc(kind)}" data-constraint-kind="${esc(kind)}">`
+    + `${constraintGlyphMarkup(kind)}${esc(t(weeklyConstraintKindKey(kind)))}</span>`;
+}
+
+// The counters of a card: one small chip per kind present, in a stable order.
+// The order of the rows and the PPC of the week are untouched.
+export function weeklyConstraintCountMarkup(row, ctx = {}) {
+  const normalized = context(ctx);
+  const { t, esc } = normalized;
+  const item = normalizeCommitment(row);
+  if (!item || !item.constraints.length) return '';
+  const counts = new Map();
+  for (const constraint of item.constraints) {
+    counts.set(constraint.kind, (counts.get(constraint.kind) ?? 0) + 1);
+  }
+  const chips = WEEKLY_CONSTRAINT_KINDS.filter(kind => counts.has(kind)).map(kind =>
+    `<span class="badge weekly-constraint-count weekly-constraint-count-${esc(kind)}" data-constraint-kind="${esc(kind)}"`
+    + ` data-constraint-count="${counts.get(kind)}">${constraintGlyphMarkup(kind)}`
+    + `${esc(t(weeklyConstraintKindKey(kind)))} · ${counts.get(kind)}</span>`);
+  return chips.length ? `<span class="weekly-row-constraints">${chips.join(' ')}</span>` : '';
+}
+
+// One row per constraint: the name, the translated kind, the note, the frozen
+// badge of a constraint inside a published week and, for whoever may propose and
+// only when it is not frozen, the removal. A frozen constraint keeps no removal
+// button: its published copy is the plan.
+export function weeklyConstraintsMarkup(row, ctx = {}) {
+  const normalized = context(ctx);
+  const { t, esc } = normalized;
+  const item = normalizeCommitment(row);
+  if (!item) return '';
+  const canPropose = weeklyCanPropose(normalized.role, normalized.offline);
+  return item.constraints.map(constraint => {
+    const label = constraintLabel(constraint);
+    const removable = canPropose && !constraint.frozen;
+    return `<li class="weekly-event weekly-constraint" data-constraint-id="${esc(constraint.id)}"`
+      + ` data-constraint-kind="${esc(constraint.kind)}" data-frozen="${constraint.frozen}">
+      <div class="weekly-event-head">
+        <strong>${esc(label || '—')}</strong>
+        <span class="weekly-constraint-badges">${constraintKindBadgeMarkup(constraint.kind, t, esc)}${constraint.frozen ? ` <span class="badge weekly-constraint-frozen">${esc(t('weeklyConstraintFrozen'))}</span>` : ''}</span>
+      </div>
+      ${constraint.note ? `<p class="weekly-event-note">${esc(constraint.note)}</p>` : ''}
+      ${removable ? `<div class="weekly-actions"><button type="button" class="danger"`
+        + ` data-command="lookahead-constraint-remove" data-id="${esc(constraint.id)}" data-commitment="${esc(item.id)}"`
+        + ` aria-label="${esc(`${t('weeklyConstraintRemove')}: ${label || t(weeklyConstraintKindKey(constraint.kind))}`)}">`
+        + `${esc(t('weeklyConstraintRemove'))}</button></div>` : ''}
+    </li>`;
+  }).join('');
+}
+
+// The reference fields depend on the kind: they ship hidden and the shell shows,
+// narrows and requires them once a kind is chosen (weeklyConstraintFieldState).
+const constraintRefField = markup => markup.replace('<label ', '<label data-constraint-ref hidden ');
+
+export function weeklyConstraintFormMarkup(row, ctx = {}) {
+  const normalized = context(ctx);
+  const { t, esc } = normalized;
+  const item = normalizeCommitment(row);
+  if (!item) return '';
+  const kindOptions = optionsMarkup(WEEKLY_CONSTRAINT_KINDS.map(kind => ({
+    value: kind, label: t(weeklyConstraintKindKey(kind)),
+  })), { placeholder: t('weeklyConstraintChooseKind') });
+  const refOptions = optionsMarkup(WEEKLY_CONSTRAINT_REF_KINDS.map(ref => ({
+    value: ref, label: t(constraintRefKeys[ref]),
+  })), { placeholder: t('weeklyConstraintRefNone') });
+  return `<form id="weekly-constraint-form" class="weekly-form weekly-constraint-form" data-weekly-form="constraint"
+    data-commitment="${esc(item.id)}">
+    ${formErrorMarkup()}
+    <div class="form-grid">
+      ${formSelect(t, 'weekly-constraint-kind', 'kind', 'weeklyConstraintKind', kindOptions, { required: true, full: true })}
+      ${constraintRefField(formSelect(t, 'weekly-constraint-ref-kind', 'ref_kind', 'weeklyConstraintRefKind', refOptions))}
+      ${constraintRefField(formInput(t, 'weekly-constraint-ref-id', 'ref_id', 'weeklyConstraintRefId', '', { max: 64, hint: 'weeklyConstraintRefIdHint' }))}
+      ${formInput(t, 'weekly-constraint-label', 'label', 'weeklyConstraintLabel', '', { full: true, max: 300, hint: 'weeklyConstraintLabelHint' })}
+      ${formTextarea(t, 'weekly-constraint-note', 'note', 'weeklyConstraintNote', '', { full: true, max: 2000 })}
+    </div>
+    <p class="note">${esc(t('weeklyConstraintFormHint'))}</p>
+    <div class="form-actions"><button type="submit" class="primary">${esc(t('weeklyConstraintNew'))}</button></div>
+  </form>`;
+}
+
+// What the form shows and requires for a kind: the records the kind may name,
+// the selection that stays, and whether the identifier and the label are needed.
+// The server applies the same rules and answers with its own message when a
+// request breaks them.
+export function weeklyConstraintFieldState(kind, refKind = '') {
+  const refs = Object.hasOwn(WEEKLY_CONSTRAINT_REFS, kind) ? WEEKLY_CONSTRAINT_REFS[kind] : [];
+  const chosen = refs.includes(refKind) ? refKind : (refs.length === 1 ? refs[0] : '');
+  return {
+    showsRef: refs.length > 0,
+    refKinds: refs,
+    refKind: chosen,
+    refIdRequired: kind === 'material' || kind === 'hold' || (kind === 'resource' && chosen !== ''),
+    labelRequired: kind === 'access',
+  };
+}
+
+// The request body of the add form. A reference travels as a pair: the server
+// resolves the record from its kind and its identifier, so one without the
+// other is not a reference. A blank optional field is not sent.
+export function weeklyConstraintInput(data = {}) {
+  const text = field => String(data[field] ?? '').trim();
+  const kind = text('kind');
+  if (!WEEKLY_CONSTRAINT_KINDS.includes(kind)) return null;
+  const input = { kind };
+  const refKind = text('ref_kind'), refId = text('ref_id');
+  if (refKind && refId) {
+    input.refKind = refKind;
+    input.refId = refId;
+  }
+  const label = text('label'), note = text('note');
+  if (label) input.label = label;
+  if (note) input.note = note;
+  return input;
 }
 
 export function weeklyCreateFormMarkup(ctx = {}) {
@@ -673,6 +887,10 @@ const errorKeys = {
   CONFIRMATION_NOT_ADMISSIBLE: 'weeklyErrorConfirmationNotAdmissible', CONFIRMATION_IN_FUTURE: 'weeklyErrorConfirmationInFuture',
   CONFIRMATION_LATE: 'weeklyErrorConfirmationLate', WEEK_ALREADY_PUBLISHED: 'weeklyErrorWeekAlreadyPublished',
   WEEK_OUTCOMES_OPEN: 'weeklyErrorWeekOutcomesOpen', TAKER_NOT_MEMBER: 'weeklyErrorTakeNotMember',
+  COMMITMENT_OUTSIDE_HORIZON: 'weeklyErrorCommitmentOutsideHorizon',
+  CONSTRAINT_NOT_FOUND: 'weeklyErrorConstraintNotFound', CONSTRAINT_REF_NOT_FOUND: 'weeklyErrorConstraintRefNotFound',
+  CONSTRAINT_LIMIT_REACHED: 'weeklyErrorConstraintLimitReached', CONSTRAINT_DUPLICATE: 'weeklyErrorConstraintDuplicate',
+  CONSTRAINT_FROZEN: 'weeklyErrorConstraintFrozen',
 };
 
 export function weeklyErrorMessage(error, translate = key => key) {
@@ -682,4 +900,17 @@ export function weeklyErrorMessage(error, translate = key => key) {
   if (error?.status === 400) return translate('weeklyErrorValid');
   if (!error?.status && /^[a-z][A-Za-z0-9]+$/.test(error?.message || '')) return translate(error.message);
   return translate('apiError');
+}
+
+// A refusal from the constraint routes shows what the server said next to the
+// translated cause: the server is the authority on the rule that was broken
+// (validation, reference of the site, cap, duplicate, frozen week) and its
+// message names it. A failure raised in the shell carries a message key, never
+// server prose, and is translated as it is.
+export function weeklyConstraintErrorMessage(error, translate = key => key) {
+  const base = weeklyErrorMessage(error, translate);
+  const message = typeof error?.message === 'string' ? error.message.trim() : '';
+  if (!error?.status || !message || message === 'apiError' || message === base
+    || /^[a-z][A-Za-z0-9]+$/.test(message)) return base;
+  return `${base} ${fill(translate('weeklyErrorServerDetail'), { message })}`;
 }
