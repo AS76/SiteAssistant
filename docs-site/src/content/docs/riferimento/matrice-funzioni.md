@@ -22,21 +22,21 @@ Per il significato dei ruoli e della tabella **Accessi per modulo** vedi [Utenti
 | Funzione | Modulo | Stato | Limiti noti | Introdotta in |
 |---|---|---|---|---|
 | Panoramica | `overview` | Disponibile · sempre consentita | Legge i dati aggregati dei moduli concessi: se un membro è escluso da un modulo, la Panoramica non mostra quei dati | `v0.2.0` |
-| Oggi (La Regia) | `today` | Disponibile · sempre consentita | Mostra solo i moduli consentiti; le code per ruolo e i segnali di qualità sono successivi alla release | `v0.2.0` (code di ruolo `#426`) |
+| Oggi (Regia cantiere) | `today` | Disponibile · sempre consentita | Mostra solo i moduli consentiti; le code per ruolo e i segnali di qualità sono successivi alla release | `v0.2.0` (code di ruolo `#426`) |
 | Cantieri | `sites` | Disponibile · sempre consentita | Creazione e tabella **Accessi per modulo** riservate agli owner; eliminazione e modifica di nome, date o ubicazione non esistono | `v0.2.0` |
 | Attività | `tasks` | Disponibile · per ruolo | Scrivono owner, editor e verifier, il viewer legge; niente modifica né eliminazione; consultabili offline, le modifiche restano in coda | `v0.2.0` |
 | Diario di cantiere | `diary` | Disponibile · per ruolo | Il viewer non scrive; correzioni e storico richiedono la connessione; le voci non si eliminano | `v0.2.0` |
 | Avanzamento di cantiere | `progress` | Disponibile (Standard, Completo) | I valori importati restano in sola lettura; dichiarazione e verifica richiedono la connessione; l'autore non verifica mai la propria dichiarazione | `v0.2.0` |
-| Prenotazioni ore | `bookings` | Disponibile (Standard, Completo) | Il dettaglio individuale richiede `workforce_names`; senza quel modulo resta il riepilogo per impresa, giorno o periodo | `v0.2.0` |
+| Consuntivazione ore | `bookings` | Disponibile (Standard, Completo) | Il dettaglio individuale richiede `workforce_names`; senza quel modulo resta il riepilogo per impresa, giorno o periodo | `v0.2.0` |
 | Struttura progetto (WBS) | `wbs` | Disponibile (Standard, Completo) | I nodi sintetici restano generati dal sistema; il collegamento con l'avanzamento richiede una corrispondenza univoca di area e sezione | `v0.2.0` |
 | Deviazioni | `deviations` | Disponibile (Standard, Completo) | Stati e date arrivano dal sistema di origine e restano in sola lettura; il pannello **Da riconciliare** segnala le date incoerenti | `v0.2.0` (link alle attività `#420`) |
 | Impatti economici | `impacts` | Disponibile (Standard, Completo) | Creazione e aggiornamento degli importi solo via API; in interfaccia restano consultazione e chiusura con esito | `v0.2.0` |
 | Attrezzature | `tools` | Disponibile (Standard, Completo) | Eliminazione logica: la riga sparisce dalle viste ma resta nel registro di audit | `v0.2.0` |
-| Idoneità | `certifications` | Disponibile · per ruolo | Leggono owner, editor e verifier, il viewer non consulta; la categoria «visita medica» è esclusa; eliminazione logica | `v0.2.0` |
+| Abilitazioni e formazione | `certifications` | Disponibile · per ruolo | Leggono owner, editor e verifier, il viewer non consulta; la categoria «visita medica» è esclusa; eliminazione logica | `v0.2.0` |
 | HSE | `hse` | Disponibile · per ruolo | Leggono owner, editor e verifier, scrivono owner ed editor; nessun dato sanitario: le persone coinvolte sono solo un numero; eliminazione logica | `v0.2.0` |
 | Logistica | `logistics` | Modulo stretto | Niente eliminazione di ordini, colli, spedizioni e ricezioni; la vista richiede la connessione | `v0.2.0` |
 | Stato importazioni | `reporting` | Disponibile (Standard, Completo) | Sola lettura; richiede un database di reporting configurato sul server e non legge i moduli del cantiere | `v0.2.0` |
-| Nominativi e ore individuali | `workforce_names` | Modulo stretto | Senza modulo si vedono solo i totali per impresa, giorno o periodo e non si seleziona il dipendente in Idoneità | `v0.2.0` |
+| Nominativi e ore individuali | `workforce_names` | Modulo stretto | Senza modulo si vedono solo i totali per impresa, giorno o periodo e non si seleziona il dipendente in Abilitazioni e formazione | `v0.2.0` |
 | Presenze in cantiere | `workforce_presence` | Modulo stretto | Sola lettura sul giorno operativo corrente; si concede separatamente dalle ore | `v0.2.0` |
 | Anagrafica | `registry` | Per ruolo e per modulo | Concessa dai preset **Standard** e **Completo**, non dal **Minimo**, ed escludibile per singolo membro; l'owner la vede sempre; il ruolo `demo_user` non la vede | `v0.2.0` |
 | Luoghi | `places` | Disponibile · sempre consentita | Il collegamento alle attività richiede owner o editor; la gerarchia dei luoghi non è coperta dalla configurazione demo | `v0.2.0` |
@@ -68,7 +68,7 @@ Per il significato dei ruoli e della tabella **Accessi per modulo** vedi [Utenti
 | Modifica o eliminazione di attività ed eliminazione delle voci di diario | Assente | Le voci di diario si correggono, non si eliminano |
 | Gestione dei membri del cantiere nell'interfaccia | Solo API | Ruoli e appartenenze si gestiscono via API, riservati agli owner |
 | Mappatura membro–dipendente | Solo API | L'interfaccia non espone né la mappatura né il filtro |
-| Funzionamento offline delle viste dei moduli core | Assente | Deviazioni, Avanzamento, Prenotazioni ore, Impatti economici, Attrezzature, Idoneità, HSE, Logistica, Corrispondenza, Punti ITP, Elenco pendenze, Lookahead settimanale ed Eccezioni richiedono la connessione |
+| Funzionamento offline delle viste dei moduli core | Assente | Deviazioni, Avanzamento, Consuntivazione ore, Impatti economici, Attrezzature, Abilitazioni e formazione, HSE, Logistica, Corrispondenza, Punti ITP, Elenco pendenze, Lookahead settimanale ed Eccezioni richiedono la connessione |
 
 ## Fonti
 

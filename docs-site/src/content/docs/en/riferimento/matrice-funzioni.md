@@ -22,21 +22,21 @@ For the meaning of roles and of the **Module access** table see [Users and roles
 | Feature | Module | State | Known limits | Introduced in |
 |---|---|---|---|---|
 | Overview | `overview` | Available · always allowed | Reads the aggregated data of the granted modules: if a member is excluded from a module, the Overview does not show that data | `v0.2.0` |
-| Today (La Regia) | `today` | Available · always allowed | Shows only the granted modules; the role queues and the quality signals came after the release | `v0.2.0` (role queues `#426`) |
+| Today (Site control) | `today` | Available · always allowed | Shows only the granted modules; the role queues and the quality signals came after the release | `v0.2.0` (role queues `#426`) |
 | Sites | `sites` | Available · always allowed | Creation and the **Module access** table are owner-only; deletion and editing of name, dates or location do not exist | `v0.2.0` |
 | Tasks | `tasks` | Available · per role | Owners, editors and verifiers write, viewers read; no editing or deletion; readable offline, changes stay queued | `v0.2.0` |
 | Site diary | `diary` | Available · per role | Viewers do not write; corrections and history need a connection; entries cannot be deleted | `v0.2.0` |
 | Site progress | `progress` | Available (Standard, Full) | Imported values stay read-only; declaration and verification need a connection; the author never verifies their own declaration | `v0.2.0` |
-| Time bookings | `bookings` | Available (Standard, Full) | Individual detail requires `workforce_names`; without that module only the summary by company, day or period remains | `v0.2.0` |
+| Time entries | `bookings` | Available (Standard, Full) | Individual detail requires `workforce_names`; without that module only the summary by company, day or period remains | `v0.2.0` |
 | Project structure (WBS) | `wbs` | Available (Standard, Full) | Synthetic nodes stay system-generated; the link to progress requires a unique area and section match | `v0.2.0` |
 | Deviations | `deviations` | Available (Standard, Full) | Statuses and dates come from the source system and stay read-only; the **To reconcile** panel flags inconsistent dates | `v0.2.0` (task links `#420`) |
 | Cost impacts | `impacts` | Available (Standard, Full) | Creation and amount updates are API-only; the interface keeps consultation and closure with an outcome | `v0.2.0` |
 | Tools | `tools` | Available (Standard, Full) | Logical deletion: the row disappears from the views but stays in the audit register | `v0.2.0` |
-| Fitness & certifications | `certifications` | Available · per role | Owners, editors and verifiers read, viewers do not; the "medical visit" category is excluded; logical deletion | `v0.2.0` |
+| Certifications & training | `certifications` | Available · per role | Owners, editors and verifiers read, viewers do not; the "medical visit" category is excluded; logical deletion | `v0.2.0` |
 | HSE | `hse` | Available · per role | Owners, editors and verifiers read, owners and editors write; no health data: people involved are only a number; logical deletion | `v0.2.0` |
 | Logistics | `logistics` | Strict module | No deletion of purchase orders, packages, shipments and receipts; the view needs a connection | `v0.2.0` |
 | Import status | `reporting` | Available (Standard, Full) | Read-only; requires a reporting database configured on the server and does not read the site modules | `v0.2.0` |
-| Names and individual hours | `workforce_names` | Strict module | Without the module only totals by company, day or period are visible and the employee cannot be selected in Fitness & certifications | `v0.2.0` |
+| Names and individual hours | `workforce_names` | Strict module | Without the module only totals by company, day or period are visible and the employee cannot be selected in Certifications & training | `v0.2.0` |
 | Site attendance | `workforce_presence` | Strict module | Read-only on the current operational day; granted separately from hours | `v0.2.0` |
 | Registry | `registry` | Per role and per module | Granted by the **Standard** and **Full** presets, not by **Minimal**, and excludable per member; the owner always sees it; the `demo_user` role does not see it | `v0.2.0` |
 | Places | `places` | Available · always allowed | Linking to tasks requires owner or editor; the location hierarchy is outside the demo configuration scope | `v0.2.0` |
@@ -68,7 +68,7 @@ For the meaning of roles and of the **Module access** table see [Users and roles
 | Editing or deleting tasks and deleting diary entries | Absent | Diary entries are corrected, not deleted |
 | Site member management in the interface | API only | Roles and memberships are managed through the API, owner-only |
 | Member–employee mapping | API only | The interface exposes neither the mapping nor the filter |
-| Offline behaviour of the core module views | Absent | Deviations, Site progress, Time bookings, Cost impacts, Tools, Fitness & certifications, HSE, Logistics, Correspondence, ITP points, Punch list, Weekly lookahead and Exceptions need a connection |
+| Offline behaviour of the core module views | Absent | Deviations, Site progress, Time entries, Cost impacts, Tools, Certifications & training, HSE, Logistics, Correspondence, ITP points, Punch list, Weekly lookahead and Exceptions need a connection |
 
 ## Sources
 

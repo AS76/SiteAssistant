@@ -8,7 +8,8 @@ description: Terminologia italiana e inglese usata in SiteAssistant.
 | Cantiere | Site | Unità organizzativa che raccoglie attività e diario |
 | Attività | Task | Unità di lavoro con esecutore e verificatore distinti |
 | Tipo di attività | Task type | Classificazione dell'attività: ordinaria (predefinita) o correttiva |
-| Idoneità | Fitness & certifications | Certificazione di un dipendente: abilitazione, formazione o altro attestato |
+| Abilitazioni e formazione | Certifications & training | Certificazione di un dipendente: abilitazione, formazione o altro attestato |
+| Preavviso scadenze (giorni) | Expiry reminder window (days) | Giorni prima della scadenza entro cui una certificazione è «In scadenza»; 0 disattiva gli avvisi |
 | HSE | HSE | Registro di near miss, infortuni e osservazioni di cantiere, senza dati sanitari |
 | Corrispondenza | Correspondence | Voce del registro delle comunicazioni formali del cantiere: RFI, istruzione, comunicazione, lettera o trasmittale |
 | NCR | NCR | Rapporto di non conformità del registro di qualità: registra una non conformità rispetto al requisito, con risposta, verifica della risoluzione e chiusura come fatti distinti |
@@ -32,7 +33,7 @@ description: Terminologia italiana e inglese usata in SiteAssistant.
 | Peso dello step | Step weight | Percentuale di una voce assegnata a uno step; la somma deve essere 100 |
 | Storico avanzamento | Progress history | Registrazioni in sola aggiunta da cui si calcolano le curve |
 | Ore pianificate | Planned hours | Ore previste per una voce di avanzamento; se assenti si usano quelle del nodo WBS collegato |
-| Lavoro prodotto | Work produced | Pannello con ore pianificate, prodotte e prenotate; in gergo tecnico EV, PV, AC, CPI e SPI |
+| Lavoro prodotto | Work produced | Pannello con ore pianificate, prodotte e registrate; in gergo tecnico EV, PV, AC, CPI e SPI |
 | Mappatura colonne | Column mapping | Alias e campi di identità configurati per cantiere e famiglia di import |
 | Identità di riga | Row identity | Campi che riconoscono una riga tra un import e il successivo |
 | Import di pianificazione | Planning import | Caricamento di un export xlsx con anteprima e conferma, senza cancellazioni |
@@ -41,12 +42,15 @@ description: Terminologia italiana e inglese usata in SiteAssistant.
 | Assistente dati | Data assistant | Pannello di domande sui dati del cantiere, in sola lettura |
 | Impostazioni | Settings | Valuta e separatori di importi e numeri, salvati nel browser |
 | Deviazione | Deviation | Scostamento importato, con stato, priorità e date |
-| Prenotazione ore | Time booking | Ore di una presenza attribuite a una voce di avanzamento |
+| Consuntivazione ore | Time entries | Vista in cui le ore di una presenza sono attribuite a una voce di avanzamento |
+| Ore registrate | Logged hours | Ore inserite nell'applicazione, attribuite a una presenza e a una voce di avanzamento |
+| Ore da export ERP | ERP booked hours | Ore già attribuite nell'export di pianificazione: fotografia dell'export, non disponibilità attuale |
 | Impatto economico | Cost impact | Richiesta interna collegata a una o più deviazioni, con importo e esito |
 | Esito | Result | Chiusura di un impatto economico: `settled`, `dropped` o `rejected` |
 | Allegato | Attachment | File collegato ad attività, diario, cantiere o evento HSE |
 | Invito personale | Personal invitation | Invito monouso con cui chi amministra l'applicazione apre un account |
 | Ruolo di cantiere | Site role | `owner`, `editor`, `verifier`, `viewer` |
+| Amministratore del cantiere | Site administrator | Ruolo `owner` del cantiere |
 | Evidenza | Evidence | Nota testuale che accompagna la sottomissione |
 | Appartenenza | Membership | Legame utente-cantiere con un ruolo |
 

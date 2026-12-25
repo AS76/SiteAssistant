@@ -13,7 +13,7 @@ With the `v0.2.0` stable release (tag created on 2026-12-12):
 |---|---|
 | Release | `v0.2.0` (stable release) |
 | Release application commit | `e3132a15` (v0.1.1 `e7ff44cf` + Rev2 refresh #290 + polish #292) |
-| Static assets | `siteassistant-v15-153` (current value in `app/sw.js`) |
+| Static assets | `siteassistant-v15-154` (current value in `app/sw.js`) |
 | Database schema | `127` (latest migration in the repository; the application applies migrations at start-up) |
 | Release documentation | aligned to commit `e3132a15` |
 | Previously published release | `v0.1.1` (`e7ff44cf`, 2026-12-12) |
@@ -24,7 +24,7 @@ The **Static assets** and **Database schema** rows report the current repository
 
 ## How to verify
 
-- Open `<INSTALLATION_URL>/sw.js` and look for `siteassistant-v15-153`, where `<INSTALLATION_URL>` is the installation address supplied by the operator.
+- Open `<INSTALLATION_URL>/sw.js` and look for `siteassistant-v15-154`, where `<INSTALLATION_URL>` is the installation address supplied by the operator.
 - Open `<API_URL>/api/health`, where `<API_URL>` is the API base URL supplied by the operator along with the installation address: it should return `200` with `"status":"ok"` and `"auth_bypass":false`.
 - Read the schema applied to the environment by querying the migration table, `select max(version) from schema_migrations` (with PostgreSQL the table lives in the schema configured for the connection): the number in the repository is `127`, and an environment's number may be the same or lower, because migrations are applied at start-up.
 - Open the [REST API](../../riferimento/api/) page for the public contract.

@@ -9,7 +9,7 @@ Se usi soltanto la webapp, non ti serve: questa è la documentazione tecnica del
 
 L'API è un servizio HTTP che il frontend chiama direttamente. Non esistono token API: l'autenticazione usa il cookie di sessione `sa_session`, ottenuto dal login e inviato automaticamente dal browser.
 
-**Cosa copre questa pagina.** Verifica del 2026-12-22 contro le rotte correnti di `server/http.mjs`. La pagina documenta le famiglie di endpoint per autenticazione e account, passkey, cantieri e accessi per modulo, luoghi, asset, attività, diario, WBS e presenze (baseline e freeze dello schedule, riepilogo ore, riconciliazione workforce), collegamento membro–dipendente, registro documenti, avanzamento, deviazioni, comunicazioni al cliente, corrispondenze, NCR e WIR, punti ITP, rimanenze (punch list), impegni settimanali e PPC, esportazione del fascicolo di consegna, prenotazioni ore, impatti economici, acquisti e logistica, attrezzature (con riconciliazione), idoneità, HSE, registro di audit, eccezioni, panoramica e assistente, stato importazioni, import di pianificazione, allegati, limiti di richiesta ed errori.
+**Cosa copre questa pagina.** Verifica del 2026-12-22 contro le rotte correnti di `server/http.mjs`. La pagina documenta le famiglie di endpoint per autenticazione e account, passkey, cantieri e accessi per modulo, luoghi, asset, attività, diario, WBS e presenze (baseline e freeze dello schedule, riepilogo ore, riconciliazione workforce), collegamento membro–dipendente, registro documenti, avanzamento, deviazioni, comunicazioni al cliente, corrispondenze, NCR e WIR, punti ITP, elenco pendenze (punch list), impegni settimanali e PPC, esportazione del fascicolo di consegna, consuntivazione ore, impatti economici, acquisti e logistica, attrezzature (con riconciliazione), abilitazioni e formazione, HSE, registro di audit, eccezioni, panoramica e assistente, stato importazioni, import di pianificazione, allegati, limiti di richiesta ed errori.
 
 **Cosa non copre questa pagina.** Il conteggio è fatto sui pattern di percorso distinti presenti nel dispatcher di `server/http.mjs` (condizioni su `path` e `method`, parametri normalizzati in `{id}`, varianti di query che cambiano la risposta contate come pattern a sé stanti); un pattern è considerato documentato se dichiarato in questa pagina, in tabella, nel testo o con un prefisso di rotte dichiarato. Verifica del 2026-12-22: su 315 pattern, 194 sono documentati in questa pagina e 121 no. I 121 si distribuiscono in:
 
@@ -112,7 +112,7 @@ Le opzioni di registrazione e di accesso restituiscono le opzioni per il browser
 
 Ogni cantiere dichiara una **giurisdizione**, `IT` o `UK`: è il diritto che si applica al cantiere e non dipende dalla lingua dell'interfaccia. Se `POST /api/sites` non la indica vale `IT`, che è anche il valore delle righe create prima dell'introduzione del campo. `GET /api/sites` e `GET /api/sites/{id}` restituiscono `jurisdiction`, `time_zone`, `day_cutoff_time` e `certification_reminder_days`. In creazione questi campi sono facoltativi. Il fuso predefinito è `Europe/Rome` per `IT` e `Europe/London` per `UK`. L'ora di taglio predefinita è `06:00`.
 
-`PATCH /api/sites/{id}` è riservato agli owner e accetta uno o più dei campi `jurisdiction` (`IT` o `UK`), `time_zone` (identificatore IANA), `day_cutoff_time` (ora locale in formato `HH:MM`) e `certification_reminder_days` (finestra di avviso Idoneità, intero da 0 a 365; 0 disattiva gli avvisi). I campi omessi conservano il valore corrente. Un corpo vuoto, un campo sconosciuto o un valore non valido restituisce `400 VALIDATION_ERROR`. Il salvataggio scrive un evento `update` con `entity_type` `site` nel registro di audit. La giurisdizione si imposta via API.
+`PATCH /api/sites/{id}` è riservato agli owner e accetta uno o più dei campi `jurisdiction` (`IT` o `UK`), `time_zone` (identificatore IANA), `day_cutoff_time` (ora locale in formato `HH:MM`) e `certification_reminder_days` (preavviso scadenze di Abilitazioni e formazione, intero da 0 a 365; 0 disattiva gli avvisi). I campi omessi conservano il valore corrente. Un corpo vuoto, un campo sconosciuto o un valore non valido restituisce `400 VALIDATION_ERROR`. Il salvataggio scrive un evento `update` con `entity_type` `site` nel registro di audit. La giurisdizione si imposta via API.
 
 Le risposte di elenco e dettaglio dei cantieri includono `assistant_enabled` (booleano) e `assistant_timeout_ms` (intero). I valori predefiniti sono `false` e `20000` anche per i cantieri esistenti al momento dell'introduzione dei campi.
 
@@ -348,7 +348,7 @@ Le voci di avanzamento importate dal sistema di cantiere sono visibili nella vis
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
 | GET | `/api/site-progress?site_id=&wbs_id=&include_descendants=true&own=` | membro | `wbs_id` filtra il nodo esatto per impostazione predefinita. `include_descendants=true` include anche i discendenti della gerarchia operativa. `own=1` restringe l'elenco al perimetro derivato di chi chiama (vedi sotto); `own=0` è il predefinito e copre tutto il cantiere. Un altro valore risponde `400 VALIDATION_ERROR`. `X-WBS-Scope` indica `all`, `exact` o `subtree`. `X-Total-Count` conta le voci nel perimetro. |
-| GET | `/api/site-progress/{id}` | membro | Voce con `booked_hours` (somma delle ore prenotate), `planned_hours` e gli step |
+| GET | `/api/site-progress/{id}` | membro | Voce con `booked_hours` (somma delle ore registrate in app), `planned_hours` e gli step |
 | PATCH | `/api/site-progress/{id}` | owner/editor | `{ planned_hours }`: aggiorna solo le ore pianificate |
 | POST | `/api/site-progress/import` | owner | Promuove uno snapshot di avanzamento |
 | GET | `/api/progress-types?site_id=` | membro | Tipi di avanzamento del cantiere |
@@ -519,7 +519,7 @@ Un `hold` non rilasciato, anche se `verified` o `rejected`, blocca le dichiarazi
 
 ## Elenco pendenze (Punch list)
 
-Le **rimanenze** (*punch list*) registrano lavori residui su un luogo o un asset del cantiere. Tutte le rotte richiedono il modulo `quality`. Leggono tutti i membri con il modulo; creano e modificano owner, editor e site manager. Verifica, chiusura, rifiuto e verifica fallita richiedono il permesso di verifica e una persona diversa da chi ha risolto la voce (`409 PUNCH_ITEM_RESOLVER_EXCLUDED`). Una voce di un altro cantiere risponde `404 PUNCH_ITEM_NOT_FOUND`.
+L'**Elenco pendenze** (*punch list*) registra lavori residui su un luogo o un asset del cantiere. Tutte le rotte richiedono il modulo `quality`. Leggono tutti i membri con il modulo; creano e modificano owner, editor e site manager. Verifica, chiusura, rifiuto e verifica fallita richiedono il permesso di verifica e una persona diversa da chi ha risolto la voce (`409 PUNCH_ITEM_RESOLVER_EXCLUDED`). Una voce di un altro cantiere risponde `404 PUNCH_ITEM_NOT_FOUND`.
 
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
@@ -552,9 +552,9 @@ I codici di motivo sono `predecessor_incomplete`, `materials`, `equipment`, `cre
 
 Il PPC è `100 × numerator / denominator` sullo snapshot congelato: il numeratore conta gli impegni `mantenuto` con conferma ammissibile, il denominatore tutte le voci dello snapshot. Un denominatore zero non è un 100%: la risposta ha `status: "not_applicable"`, `applicable: false`, `percentage: null`. Senza snapshot pubblicato la risposta ha `published: false`, `status: "no_plan"`. Se la settimana è terminata e restano esiti aperti, la risposta è `409 WEEK_OUTCOMES_OPEN` con il numero e gli identificativi degli esiti aperti; altrimenti lo stato è `provisional` o `consolidated` (`provisional` anche se la settimana non è ancora finita). La risposta espone anche `numerator`, `denominator`, `percentage`, `open_outcomes`, `cancellations` per codice e `added_after_publication` (`total`, `open`, `kept`): gli impegni presi dopo la pubblicazione restano gestibili ma fuori dal denominatore.
 
-## Prenotazioni ore
+## Consuntivazione ore
 
-Le prenotazioni si registrano anche dalla vista **Prenotazioni ore**. Tutte e tre le rotte richiedono sia `bookings` sia `workforce_names`, oltre ai ruoli sul cantiere indicati sotto.
+Le ore si registrano anche dalla vista **Consuntivazione ore**. Tutte e tre le rotte richiedono sia `bookings` sia `workforce_names`, oltre ai ruoli sul cantiere indicati sotto.
 
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
@@ -665,9 +665,9 @@ L’anteprima è di sola lettura e restituisce il digest `revision` e i suggerim
 
 Riutilizzare lo stesso UUID `batchId` e lo stesso contenuto per ripetere un’approvazione. L’applicazione ripetuta restituisce la ricevuta precedente. Le occorrenze cambiate o in conflitto sono riportate nell’esito e richiedono una nuova revisione. Con l’adozione attiva e l’accesso al Registro, `GET /api/tools` include `company_id`, `company_label`, `company_relationship` e `company_archived_at`. `company` e il filtro esatto per appaltatore conservano il significato originario.
 
-## Idoneità
+## Abilitazioni e formazione
 
-Le certificazioni dei dipendenti si gestiscono dalla vista **Idoneità**. La lettura è aperta a owner, editor e verificatori; la scrittura a owner ed editor. Il ruolo `viewer` non accede: le certificazioni sono dati personali e la risposta è `403 CERT_FORBIDDEN`.
+Le certificazioni dei dipendenti si gestiscono dalla vista **Abilitazioni e formazione**. La lettura è aperta a owner, editor e verificatori; la scrittura a owner ed editor. Il ruolo `viewer` non accede: le certificazioni sono dati personali e la risposta è `403 CERT_FORBIDDEN`.
 
 | Metodo | Percorso | Accesso | Note |
 | :-- | :-- | :-- | :-- |
@@ -769,7 +769,7 @@ Le righe con `entity_type` `document` e `document_revision` registrano creazione
 
 Ogni riga riporta `entity_type`, `entity_id`, `action` (`create`, `update`, `delete`, `read`), `at`, `actor` — l'identificativo dell'utente che ha scritto —, `actor_name` — il nome dell'utente, ricavato dalla tabella utenti e `null` quando l'utente non è più presente — e `changes`, un oggetto JSON. In `create` contiene i campi valorizzati della riga creata; in `delete` l'intera riga com'era prima; in `update` solo i campi cambiati, nella forma `{ "campo": { "from": …, "to": … } }`, senza `id`, `site_id`, `created_at`, `updated_at` e `deleted_at`. In `read` contiene `{ "attachment": { "id": …, "filename": … } }`, con `entity_type` `hse_event` o `hse_inspection` e l'`entity_id` dell'evento o dell'ispezione: descrive solo l'oggetto aperto, senza copia della riga né dati delle persone. La lista dei metadati (`GET /api/attachments`) non scrive una lettura. Una modifica che non cambia alcun campo resta registrata con `changes` vuoto. Le transizioni di un ordine di acquisto scrivono in `changes` anche la `note` inviata, quando c'è.
 
-L'interfaccia usa lo stesso endpoint nel pannello **Ultime modifiche** delle viste HSE, Idoneità e Attrezzature, con `limit=20` e senza `entity_id`; le pagine successive si leggono con `offset`. Le letture degli allegati agli eventi HSE compaiono nel pannello come azione `read`, con il nome del file; quelle degli allegati alle ispezioni no, perché il pannello filtra gli eventi, e si leggono con `entity_type=hse_inspection`.
+L'interfaccia usa lo stesso endpoint nel pannello **Ultime modifiche** delle viste HSE, Abilitazioni e formazione e Attrezzature, con `limit=20` e senza `entity_id`; le pagine successive si leggono con `offset`. Le letture degli allegati agli eventi HSE compaiono nel pannello come azione `read`, con il nome del file; quelle degli allegati alle ispezioni no, perché il pannello filtra gli eventi, e si leggono con `entity_type=hse_inspection`.
 
 L'eliminazione è quindi **logica** per i quattro tipi eliminabili — eventi HSE, certificazioni, attrezzature del registro e attrezzature HSE: la riga sparisce dagli elenchi, dai contatori e dai dettagli e le letture successive rispondono con il codice «non trovato» del modulo, ma resta leggibile nel registro di audit. Fanno eccezione le certificazioni mediche pregresse escluse da H3-6d: le righe e le relative voci di audit restano archiviate, ma queste voci sono escluse da ogni lettura e conteggio del registro, con o senza filtro, paginazione compresa. Codici dedicati del registro: `AUDIT_INVALID` (400) per un identificativo non UUID, un `entity_type` sconosciuto o filtri non validi.
 
@@ -835,9 +835,9 @@ Il layout della Panoramica è personale per utente e cantiere. `widgets` è un e
 
 `/api/report` restituisce i dati del report stampabile: `site` con `code` e `name`, `generated_at` in UTC, `progress`, `deviations` ed `earnedValue`. Ogni riga di `progress` ha `area`, `items`, `actual`, `planned` e `source` (`computed`, `imported` o `mixed`); ogni riga di `deviations` ha `area`, `total`, `open`, `closed` e `by_status` con `{ status, count }`. Le deviazioni sono raggruppate per area PLC (`plc_area`, altrimenti `Senza sezione`) e ordinate per totale decrescente; `closed` somma `closed` e `rejected`, mentre uno stato mancante resta aperto.
 
-`earnedValue` ha `available` (falso quando mancano le ore pianificate, con `reason: "NO_PLANNED_HOURS"`), `bac_hours`, `ev_hours`, `pv_hours`, `ac_hours`, `cpi`, `spi`, `items_total`, `items_without_hours` e `by_section` (con `section`, `ev_hours`, `pv_hours`, `bac_hours` e `cpi`). Il BAC è la somma delle ore pianificate delle voci o dei nodi WBS collegati; `EV = BAC × avanzamento effettivo / 100`, `PV = BAC × avanzamento pianificato / 100`, `AC` è la somma delle ore prenotate; `CPI = EV / AC` e `SPI = EV / PV`, `null` quando il denominatore è zero o manca.
+`earnedValue` ha `available` (falso quando mancano le ore pianificate, con `reason: "NO_PLANNED_HOURS"`), `bac_hours`, `ev_hours`, `pv_hours`, `ac_hours`, `cpi`, `spi`, `items_total`, `items_without_hours` e `by_section` (con `section`, `ev_hours`, `pv_hours`, `bac_hours` e `cpi`). Il BAC è la somma delle ore pianificate delle voci o dei nodi WBS collegati; `EV = BAC × avanzamento effettivo / 100`, `PV = BAC × avanzamento pianificato / 100`, `AC` è la somma delle ore registrate in app; `CPI = EV / AC` e `SPI = EV / PV`, `null` quando il denominatore è zero o manca.
 
-Il dashboard include `workDays` (solo `operationalDate` e `workTime`, con `null` preservati) e `hoursCoverage`: ore prenotate app nel periodo completo (`appBookedHours`), estremi delle date operative delle prenotazioni (`bookedFrom`, `bookedTo`), numero di giornate (`workDays`) e giornate con ore sorgente (`sourceWorkDays`). `sourceWorkTime` è il totale solo se tutte le giornate hanno ore sorgente; altrimenti è `null`. `knownSourceWorkTime` somma solo le giornate note, o è `null` se nessuna è nota. Ogni settimana di `hours` espone `hours` per la visualizzazione e `hoursExact` per i calcoli: il totale della finestra si ottiene sommando `hoursExact` delle settimane mostrate. Questi dati coprono tutte le giornate del cantiere, anche senza prenotazioni. Nessuna ora mancante viene sostituita con zero. Il KPI conserva le ultime sei settimane disponibili; il totale del periodo e la differenza fuori finestra sono mostrati separatamente. I calcoli di `earnedValue` restano invariati e usano tutte le prenotazioni app. La presenza di ore sorgente non prova che tutte le ore siano prenotate.
+Il dashboard include `workDays` (solo `operationalDate` e `workTime`, con `null` preservati) e `hoursCoverage`: ore registrate in app nel periodo completo (`appBookedHours`), estremi delle date operative delle registrazioni (`bookedFrom`, `bookedTo`), numero di giornate (`workDays`) e giornate con ore sorgente (`sourceWorkDays`). `sourceWorkTime` è il totale solo se tutte le giornate hanno ore sorgente; altrimenti è `null`. `knownSourceWorkTime` somma solo le giornate note, o è `null` se nessuna è nota. Ogni settimana di `hours` espone `hours` per la visualizzazione e `hoursExact` per i calcoli: il totale della finestra si ottiene sommando `hoursExact` delle settimane mostrate. Questi dati coprono tutte le giornate del cantiere, anche senza registrazioni. Nessuna ora mancante viene sostituita con zero. Il KPI conserva le ultime sei settimane disponibili; il totale del periodo e la differenza fuori finestra sono mostrati separatamente. I calcoli di `earnedValue` restano invariati e usano tutte le prenotazioni app. La presenza di ore sorgente non prova che tutte le ore siano prenotate.
 
 ## Stato importazioni
 
@@ -912,7 +912,7 @@ Il limite generale per le richieste a `/api/` usa una finestra mobile di un minu
 
 Tutti i contatori sono in memoria e **per processo Node**, azzerati al riavvio. Il deployment supportato è un solo processo Node per istanza applicativa; non esiste un budget condiviso fra worker o istanze, né un limitatore su database o Redis. Con più processi o istanze occorre limitare al reverse proxy esterno oppure definire un intervento futuro separato, non implementato.
 
-Le liste di **attività**, **diario**, **deviazioni**, **avanzamento di cantiere**, **prenotazioni ore** e **registro di audit** accettano `limit` (default **50**, massimo **200**) e `offset` (default 0). Valori non interi o fuori intervallo sono rifiutati con `400 VALIDATION_ERROR`. La risposta resta un array; il totale, il limite applicato e l'offset arrivano nelle intestazioni `X-Total-Count`, `X-Limit` e `X-Offset`. L'applicazione chiede 200 righe per le viste che caricano l'elenco intero, quindi nessuna vista perde record.
+Le liste di **attività**, **diario**, **deviazioni**, **avanzamento di cantiere**, **consuntivazione ore** e **registro di audit** accettano `limit` (default **50**, massimo **200**) e `offset` (default 0). Valori non interi o fuori intervallo sono rifiutati con `400 VALIDATION_ERROR`. La risposta resta un array; il totale, il limite applicato e l'offset arrivano nelle intestazioni `X-Total-Count`, `X-Limit` e `X-Offset`. L'applicazione chiede 200 righe per le viste che caricano l'elenco intero, quindi nessuna vista perde record.
 
 ## Errori
 

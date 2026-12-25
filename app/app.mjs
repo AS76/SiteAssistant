@@ -10562,7 +10562,7 @@ document.addEventListener('submit', async event => {
       state.sites = state.sites.map(item => item.id === site.id ? site : item);
       if (wasCurrentDay) reportDate = operationalDay().date;
       // The reminder window feeds counters, Status column and the alert panel:
-      // dropping the site cache reloads the current Fitness view with the new window.
+      // dropping the site cache reloads the current Certifications & training view with the new window.
       coreCache.delete(site.id); overviewCache.delete(site.id);
       try { await accountLock(persistState); } catch { storageError = true; }
       if (version === modalVersion) closeModal();

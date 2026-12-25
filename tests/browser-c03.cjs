@@ -257,7 +257,7 @@ async function openProgress(page, env) {
   await hasText(page.locator('#modal .core-details'), SECTION);
   assert.equal(await page.locator('#modal progress').getAttribute('value'), '25');
   await hasText(page.locator('#modal .core-progress'), '25%');
-  const booked = page.locator('#modal .core-details > div').filter({ has: page.locator('dt', { hasText: 'Ore prenotate in app' }) });
+  const booked = page.locator('#modal .core-details > div').filter({ has: page.locator('dt', { hasText: 'Ore registrate in app' }) });
   assert.equal((await booked.locator('dd').textContent()).trim(), '6');
   const planned = page.locator('#progress-hours-form [name=planned_hours]');
   await planned.waitFor({ state: 'visible' });

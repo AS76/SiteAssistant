@@ -13,7 +13,7 @@ Tutti i membri del cantiere che hanno l'accesso al modulo **Presenze in cantiere
 
 ## Permessi richiesti
 
-L'accesso per modulo **Presenze in cantiere** (`workforce_presence`). È indipendente da **Prenotazioni ore** e da **Nominativi e ore individuali**, e si concede membro per membro dalla tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo). Un membro senza il modulo non vede la voce nella navigazione e un collegamento diretto mostra **Modulo non disponibile**.
+L'accesso per modulo **Presenze in cantiere** (`workforce_presence`). È indipendente da **Consuntivazione ore** e da **Nominativi e ore individuali**, e si concede membro per membro dalla tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo). Un membro senza il modulo non vede la voce nella navigazione e un collegamento diretto mostra **Modulo non disponibile**.
 
 ## Prerequisiti
 
@@ -38,8 +38,8 @@ La vista è un'unica schermata: l'intestazione con la data del giorno operativo 
 
 ## Limitazioni e comportamenti noti
 
-- **Solo il giorno corrente.** La vista non ha filtri di data: mostra il giorno operativo corrente e basta. Le giornate passate si consultano da [Prenotazioni ore](../prenotazioni-ore/).
-- **Solo orari previsti.** La tabella mostra inizio e fine previsti, non le ore lavorate: le ore si leggono in Prenotazioni ore.
+- **Solo il giorno corrente.** La vista non ha filtri di data: mostra il giorno operativo corrente e basta. Le giornate passate si consultano da [Consuntivazione ore](../prenotazioni-ore/).
+- **Solo orari previsti.** La tabella mostra inizio e fine previsti, non le ore lavorate: le ore si leggono in Consuntivazione ore.
 - **Dati in sola lettura.** Presenze e dipendenti arrivano dall'import di pianificazione e non si modificano né si eliminano dall'interfaccia.
 - **Turno non indicato.** Se il turno non è indicato nella presenza importata, la cella mostra **Non disponibile**.
 - **Impresa mancante.** L'impresa proviene dalla scheda della persona associata alla presenza; se manca, la cella mostra **Non disponibile**.
@@ -47,7 +47,7 @@ La vista è un'unica schermata: l'intestazione con la data del giorno operativo 
 
 ## Collegamenti correlati
 
-- [Prenotazioni ore](../prenotazioni-ore/): le ore lavorate e prenotate sulle stesse presenze.
+- [Consuntivazione ore](../prenotazioni-ore/): le ore lavorate e le ore registrate sulle stesse presenze.
 - [Importare un export di pianificazione](../../amministrazione/import-pianificazione/): da dove arrivano le presenze.
 - [Configurare un cantiere](../../amministrazione/configurare-cantiere/): fuso e ora di taglio del giorno operativo.
 - [Utenti, ruoli e accessi per modulo](../../concetti/utenti-ruoli/): chi concede l'accesso al modulo.

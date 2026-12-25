@@ -1,101 +1,101 @@
 ---
-title: Prenotazioni ore
-description: Consultare i riepiloghi delle ore e le presenze previste, e prenotare ore su un elemento di avanzamento.
+title: Consuntivazione ore
+description: Consultare i riepiloghi delle ore e le presenze previste, e registrare ore su un elemento di avanzamento.
 ---
 
 import Shot from '../../../components/Shot.astro';
 
-La vista **Prenotazioni ore** (**Ore** nella navigazione) mostra riepiloghi di cantiere. Il permesso **Nominativi e ore individuali** apre il dettaglio per giorno operativo e dipendente, come nella schermata qui sotto. Le presenze e le voci di avanzamento arrivano dall’import di pianificazione.
+La vista **Consuntivazione ore** (**Ore** nella navigazione) mostra riepiloghi di cantiere. Il permesso **Nominativi e ore individuali** apre il dettaglio per giorno operativo e dipendente, come nella schermata qui sotto. Le presenze e le voci di avanzamento arrivano dall’import di pianificazione.
 
 <Shot
   src="/images/2026-11/bookings-desktop.png"
-  alt="Prenotazioni ore filtrate per impresa e giorno, con il totale in app, il riquadro del giorno, i nominativi e le colonne delle ore; nella cattura la sorgente ore non è disponibile e lo scostamento è indicato come non calcolabile"
+  alt="Consuntivazione ore filtrata per impresa e giorno, con il totale in app, il riquadro del giorno, i nominativi e le colonne delle ore; nella cattura la sorgente ore non è disponibile e lo scostamento è indicato come non calcolabile"
   caption="Dettaglio con nominativi. Il totale in app segue i filtri. Il riquadro del giorno riporta lo scostamento e i singoli valori con la loro fonte." width="1440" height="1120" />
 
 ## Consultare il riepilogo delle ore
 
-Se hai accesso a **Prenotazioni ore** senza il permesso **Nominativi e ore individuali**, la vista si apre con il riepilogo per giorno, sugli ultimi 30 giorni incluso il giorno operativo corrente.
+Se hai accesso a **Consuntivazione ore** senza il permesso **Nominativi e ore individuali**, la vista si apre con il riepilogo per giorno, sugli ultimi 30 giorni incluso il giorno operativo corrente.
 
 1. In **Raggruppa per**, scegli **Impresa**, **Giorno** o **Periodo**. **Periodo** mostra un unico totale per l'intervallo.
 2. Imposta **Dal** e **Al**. L'intervallo include entrambe le date e può coprire da 1 a 366 giorni.
-3. Premi **Mostra riepilogo** per leggere le **Ore lavorate (sorgente)**, le **Ore non coperte (sorgente)** e le **Ore prenotate (sorgente)**.
+3. Premi **Mostra riepilogo** per leggere le **Ore lavorate (sorgente)**, le **Ore non coperte (sorgente)** e le **Ore da export ERP**.
 
 Il riepilogo contiene solo totali della sorgente, senza nominativi. Se un valore manca su una delle giornate del gruppo, il totale di quella colonna risulta non disponibile.
 
 Per il periodo predefinito, l'ultimo giorno è il [giorno operativo corrente del cantiere](../../amministrazione/configurare-cantiere/#il-giorno-operativo).
 
-Nella vista con nominativi, filtra per impresa e intervallo di giorni operativi. Il totale somma le ore prenotate in app per il perimetro mostrato. L’impresa proviene dalla scheda della persona associata alla presenza nel cantiere. Le righe senza impresa restano selezionabili con **Non disponibile**.
+Nella vista con nominativi, filtra per impresa e intervallo di giorni operativi. Il totale somma le ore registrate in app per il perimetro mostrato. L’impresa proviene dalla scheda della persona associata alla presenza nel cantiere. Le righe senza impresa restano selezionabili con **Non disponibile**.
 
 ## Presenze in cantiere
 
-Le persone previste per il giorno operativo corrente, con impresa, turno e orari previsti, si leggono nella vista **Presenze in cantiere**, descritta in [Presenze in cantiere](../../moduli/presenze/). L'accesso al modulo è indipendente da **Prenotazioni ore** e da **Nominativi e ore individuali**.
+Le persone previste per il giorno operativo corrente, con impresa, turno e orari previsti, si leggono nella vista **Presenze in cantiere**, descritta in [Presenze in cantiere](../../moduli/presenze/). L'accesso al modulo è indipendente da **Consuntivazione ore** e da **Nominativi e ore individuali**.
 
-## Le ore della sorgente e le ore dell'app
+## Le ore da export ERP e le ore registrate in app
 
 A cosa serve: distinguere le ore che arrivano dall'export da quelle inserite in SiteAssistant, senza confonderle.
 
 Ogni gruppo ha una riga di riepilogo con cinque valori:
 
 - **Ore lavorate (sorgente)**: le ore di timbratura della presenza importata;
-- **Ore prenotate (sorgente)**: le ore già prenotate nell'export di pianificazione;
-- **Ore prenotate in app**: le prenotazioni inserite in SiteAssistant, modificabili;
-- **Ore non coperte (sorgente)**: le ore lavorate che l'export non copre con una prenotazione; sono la fotografia dell'export e non indicano la disponibilità di oggi;
-- **Scostamento**: **ore lavorate − (ore prenotate sorgente + ore prenotate in app)**.
+- **Ore da export ERP**: le ore già attribuite nell'export di pianificazione;
+- **Ore registrate in app**: le registrazioni inserite in SiteAssistant, modificabili;
+- **Ore non coperte (sorgente)**: le ore lavorate che l'export non copre con le ore da export ERP; sono la fotografia dell'export e non indicano la disponibilità di oggi;
+- **Scostamento**: **ore lavorate − (ore da export ERP + ore registrate in app)**.
 
-Lo scostamento si legge così: **positivo** significa lavoro senza attribuzione, **negativo** prenotato oltre il lavorato, **zero** lavorato e prenotato coincidono.
+Lo scostamento si legge così: **positivo** significa lavoro senza attribuzione, **negativo** registrato oltre il lavorato, **zero** lavorato e registrato coincidono.
 
 Se manca un totale della sorgente — anche su una sola presenza del gruppo — lo scostamento è **non calcolabile**. L'applicazione non tratta un dato mancante come zero: un riepilogo incompleto resta incompleto e lo dice.
 
-## Prenotare ore in app
+## Registrare ore in app
 
 A cosa serve: attribuire a un elemento di avanzamento le ore lavorate da un dipendente in un giorno.
 
-1. Apri **Prenotazioni ore**. Su telefono la voce si chiama **Ore**.
-2. Nel modulo **Prenota ore in app**, scegli la **presenza / giorno operativo**: l'elenco mostra data, dipendente, turno e ora di inizio.
+1. Apri **Consuntivazione ore**. Su telefono la voce si chiama **Ore**.
+2. Nel modulo **Registra ore in app**, scegli la **presenza / giorno operativo**: l'elenco mostra data, dipendente, turno e ora di inizio.
 3. Scegli l'**elemento di avanzamento** su cui imputare le ore.
-4. Inserisci le **ore prenotate in app**. Il campo accetta mezze ore; i pulsanti **−0,5 ore**, **+0,5 ore** e **+1 ora** correggono il valore senza digitare.
-5. Premi **Prenota ore in app**. La prenotazione compare nel gruppo del giorno e del dipendente, e il riepilogo si aggiorna.
+4. Inserisci le **ore registrate in app**. Il campo accetta mezze ore; i pulsanti **−0,5 ore**, **+0,5 ore** e **+1 ora** correggono il valore senza digitare.
+5. Premi **Registra ore in app**. La registrazione compare nel gruppo del giorno e del dipendente, e il riepilogo si aggiorna.
 
-Il menu **Giorno operativo** filtra l'elenco su un solo giorno; **Tutti i giorni operativi** mostra i gruppi dalla data più recente. L'elenco carica tutte le prenotazioni del cantiere, non solo la prima pagina.
+Il menu **Giorno operativo** filtra l'elenco su un solo giorno; **Tutti i giorni operativi** mostra i gruppi dalla data più recente. L'elenco carica tutte le registrazioni del cantiere, non solo la prima pagina.
 
-:::caution[Se non puoi prenotare]
-- **Nessun modulo in cima alla pagina:** controlla di essere owner o editor con accesso a **Prenotazioni ore** e **Nominativi e ore individuali**. Servono anche presenze ed elementi di avanzamento importati.
+:::caution[Se non puoi registrare]
+- **Nessun modulo in cima alla pagina:** controlla di essere owner o editor con accesso a **Consuntivazione ore** e **Nominativi e ore individuali**. Servono anche presenze ed elementi di avanzamento importati.
 - **Messaggio sui prerequisiti:** servono presenze ed elementi di avanzamento importati nel cantiere. Un amministratore deve completare l'import.
-- **Prenotazione duplicata:** esiste già una prenotazione per quella presenza e quello stesso elemento. Modifica le ore della prenotazione esistente invece di crearne una seconda.
+- **Registrazione duplicata:** esiste già una registrazione ore per quella presenza e quello stesso elemento. Modifica le ore della registrazione esistente invece di crearne una seconda.
 - **Presenza ed elemento di cantieri diversi:** scegli una presenza e un elemento dello stesso cantiere.
 :::
 
 ## Rileggere e correggere
 
-A cosa serve: confrontare le ore dell'app con la sorgente e correggere una prenotazione sbagliata.
+A cosa serve: confrontare le ore dell'app con la sorgente e correggere una registrazione sbagliata.
 
 1. Individua il gruppo: l'intestazione mostra **data · dipendente**.
-2. Leggi la riga di riepilogo: lavorate, prenotate dalla sorgente, prenotate in app, non coperte e scostamento.
-3. Confronta le righe sotto il riepilogo: dipendente, elemento di avanzamento e ore prenotate in app.
-4. Per eliminare una prenotazione, premi **Elimina** sulla riga.
-5. Conferma in **Elimina prenotazione**. L'operazione non è annullabile dall'interfaccia.
+2. Leggi la riga di riepilogo: lavorate, ore da export ERP, registrate in app, non coperte e scostamento.
+3. Confronta le righe sotto il riepilogo: dipendente, elemento di avanzamento e ore registrate in app.
+4. Per eliminare una registrazione, premi **Elimina** sulla riga.
+5. Conferma in **Elimina registrazione ore**. L'operazione non è annullabile dall'interfaccia.
 
-Il riepilogo somma le presenze del gruppo una volta sola, anche quando su una presenza ci sono più prenotazioni. Un gruppo può comparire senza righe: la presenza esiste, ma nessuna ora è ancora attribuita.
+Il riepilogo somma le presenze del gruppo una volta sola, anche quando su una presenza ci sono più registrazioni. Un gruppo può comparire senza righe: la presenza esiste, ma nessuna ora è ancora attribuita.
 
 :::caution[Se i totali non tornano]
 - **Lo scostamento è per gruppo.** Si calcola su quella data e quel dipendente; per il quadro del cantiere usa **Tutti i giorni operativi** e confronta i gruppi.
 - **«Non calcolabile» non è zero.** Significa che almeno un totale della sorgente manca: controlla l'import della presenza.
-- **Le ore non coperte non sono disponibilità.** Sono la fotografia dell'export: una presenza può risultare scoperta anche se le ore sono state prenotate dopo l'import.
+- **Le ore non coperte non sono disponibilità.** Sono la fotografia dell'export: una presenza può risultare scoperta anche se le ore sono state registrate dopo l'import.
 - **Se l'elenco è vuoto**, il cantiere non ha ancora presenze o elementi di avanzamento: non è un problema di filtri.
-- **Le ore si prenotano sulla presenza importata**: senza una presenza non si crea una prenotazione.
+- **Le ore si registrano sulla presenza importata**: senza una presenza non si crea una registrazione.
 :::
 
 ## Panoramica
 
-La Panoramica conta le **ore prenotate in app nelle ultime sei settimane** e il grafico delle ore per settimana accosta, per ogni settimana, le ore prenotate in app alle ore lavorate della sorgente. Le due misure restano separate: la prima è modificabile dall'applicazione, la seconda è quella dell'export. Vedi [Panoramica](../../moduli/panoramica/).
+La Panoramica conta le **ore registrate in app nelle ultime sei settimane** e il grafico delle ore per settimana accosta, per ogni settimana, le ore registrate in app alle ore lavorate della sorgente. Le due misure restano separate: la prima è modificabile dall'applicazione, la seconda è quella dell'export. Vedi [Panoramica](../../moduli/panoramica/).
 
 ## Chi può fare cosa
 
 | Azione | Ruolo | Accesso per modulo |
 | :-- | :-- | :-- |
-| Consultare il riepilogo delle ore della sorgente | Tutti i membri del cantiere | **Prenotazioni ore**. La vista mostra il riepilogo quando manca **Nominativi e ore individuali** |
-| Consultare giornate e prenotazioni individuali | Tutti i membri del cantiere | **Prenotazioni ore** e **Nominativi e ore individuali** |
-| Prenotare ore in app o eliminare una prenotazione | owner, editor | **Prenotazioni ore** e **Nominativi e ore individuali** |
+| Consultare il riepilogo delle ore della sorgente | Tutti i membri del cantiere | **Consuntivazione ore**. La vista mostra il riepilogo quando manca **Nominativi e ore individuali** |
+| Consultare giornate e registrazioni individuali | Tutti i membri del cantiere | **Consuntivazione ore** e **Nominativi e ore individuali** |
+| Registrare ore in app o eliminare una registrazione | owner, editor | **Consuntivazione ore** e **Nominativi e ore individuali** |
 | Consultare le presenze previste | Tutti i membri del cantiere | **Presenze in cantiere** |
 
 Gli owner hanno già questi accessi. Per gli altri membri, l'owner concede i permessi da [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo).
@@ -104,8 +104,8 @@ I dati di presenze e dipendenti arrivano dall'import: per il formato vedi [Impor
 
 ## Roadmap per le soglie ore
 
-Le prenotazioni mantengono le validazioni esistenti. Gli scostamenti di ore non fanno scattare blocchi automatici. Prima di definire una soglia occorre stabilire come trattare le ore mancanti, le rettifiche e le deroghe autorizzate.
+Le registrazioni mantengono le validazioni esistenti. Gli scostamenti di ore non fanno scattare blocchi automatici. Prima di definire una soglia occorre stabilire come trattare le ore mancanti, le rettifiche e le deroghe autorizzate.
 
-- **Anomalie informative** segnalano uno scostamento e consentono di continuare a prenotare.
+- **Anomalie informative** segnalano uno scostamento e consentono di continuare a registrare.
 - **Controlli** richiedono a un responsabile di verificare o riconciliare le ore e registrare la decisione.
 - **Blocchi operativi** impedirebbero una specifica azione in base a una regola approvata, con un perimetro e un processo di deroga definiti.

@@ -1,11 +1,11 @@
 ---
-title: "Registri qualità: NCR, WIR, ITP e rimanenze"
-description: 'Registro NCR, richieste di ispezione (WIR), punti ITP e rimanenze: numerazione per cantiere, cicli di vita e prove distinte.'
+title: "Registri qualità: NCR, WIR, ITP e elenco pendenze"
+description: 'Registro NCR, richieste di ispezione (WIR), punti ITP e elenco pendenze: numerazione per cantiere, cicli di vita e prove distinte.'
 ---
 
 import Shot from '../../../components/Shot.astro';
 
-Il modulo `quality` ospita quattro registri distinti. Il **registro NCR** (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto; il **registro WIR** (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito; i **punti ITP** (*inspection and test plan*) registrano hold e witness con verifica, rilascio e blocco dell'avanzamento; le **rimanenze** (*punch list*) tengono i lavori residui su luogo o asset. Questa pagina descrive NCR e WIR; ITP e rimanenze hanno le loro pagine dedicate. NCR e WIR usano un numero unico nel cantiere e una storia di eventi in sola aggiunta.
+Il modulo `quality` ospita quattro registri distinti. Il **registro NCR** (*non conformance report*, rapporto di non conformità) tiene le non conformità di un cantiere rispetto a quanto richiesto; il **registro WIR** (*work inspection request*, richiesta di ispezione dei lavori) chiede l'ispezione di un'opera e ne registra l'esito; i **punti ITP** (*inspection and test plan*) registrano hold e witness con verifica, rilascio e blocco dell'avanzamento; l'**Elenco pendenze** (*punch list*) tiene i lavori residui su luogo o asset. Questa pagina descrive NCR e WIR; ITP e elenco pendenze hanno le loro pagine dedicate. NCR e WIR usano un numero unico nel cantiere e una storia di eventi in sola aggiunta.
 
 I registri vivono nel modulo `quality`, spento per impostazione predefinita: i preset **Minimo** e **Standard** non lo concedono, il **Completo** sì, la colonna è presente nella tabella [Accessi per modulo](../../concetti/utenti-ruoli/#accessi-per-modulo) e l'accesso si concede da lì o con `PUT /api/member-access`. La voce **Non conformità (NCR)** apre il registro NCR: elenco con filtri per stato e gravità, creazione e modifica della bozza, dettaglio con risposte immutabili e numerate, accettazione o rifiuto della risposta, verifica della risoluzione con nota e almeno un allegato, chiusura e annullamento, allegati. Legge chi ha il modulo; scrivono owner ed editor, mentre accettazione, rifiuto e verifica spettano a chi vanta la capacità `verify`. Vedi [API REST](../../riferimento/api/#registro-ncr).
 
@@ -97,7 +97,7 @@ Il registro dei **punti ITP** (*inspection and test plan*) tiene i punti **hold*
 
 ## Elenco pendenze (Punch list)
 
-Il registro delle **rimanenze** tiene i lavori residui su un luogo o un asset, con gravità `blocking`, `major` o `minor` e ciclo di vita `open`, `in_progress`, `resolved`, `verified`, `closed` e `rejected`. Una rimanenza bloccante in stato non terminale blocca rilascio e uso dell'area collegata; la vista Aree ne mostra i conteggi. Vedi [Elenco pendenze](../rimanenze/).
+L'**Elenco pendenze** tiene i lavori residui su un luogo o un asset, con gravità `blocking`, `major` o `minor` e ciclo di vita `open`, `in_progress`, `resolved`, `verified`, `closed` e `rejected`. Una rimanenza bloccante in stato non terminale blocca rilascio e uso dell'area collegata; la vista Aree ne mostra i conteggi. Vedi [Elenco pendenze](../rimanenze/).
 
 ## Audit
 

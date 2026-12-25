@@ -51,7 +51,7 @@ I valori iniziali valgono anche per i cantieri già esistenti al momento dell'in
 
 ## Assistente dati
 
-Il proprietario può attivare l'assistente per il singolo cantiere e impostare il tempo massimo di risposta. L’assistente è disattivato per impostazione predefinita e il salvataggio delle modifiche viene registrato nell’audit. Vedi [Assistente nelle Impostazioni](../../guida/impostazioni/#assistente).
+L'amministratore del cantiere può attivare l'assistente per il singolo cantiere e impostare il tempo massimo di risposta. L’assistente è disattivato per impostazione predefinita e il salvataggio delle modifiche viene registrato nell’audit. Vedi [Assistente nelle Impostazioni](../../guida/impostazioni/#assistente).
 
 ## Cosa non è configurabile
 

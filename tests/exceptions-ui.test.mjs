@@ -708,7 +708,7 @@ test('age, owner and row metadata are localized in both languages without raw ke
   assert.equal(exceptionAgeLabel(item, ctx('it')), 'Scaduta da 3 gg');
   assert.equal(exceptionAgeLabel(item, ctx('en')), 'Overdue for 3 days');
   assert.equal(exceptionOwnerLabel(item.expectedOwner, ctx('it')), 'Amministratore / Verificatore');
-  assert.equal(exceptionOwnerLabel(item.expectedOwner, ctx('en')), 'Owner / Verifier');
+  assert.equal(exceptionOwnerLabel(item.expectedOwner, ctx('en')), 'Site administrator / Verifier');
   assert.equal(exceptionAgeLabel(makeItem({
     ageKind: 'since_operational_day_start', ageDays: 0, meta: { hoursOpen: 4.5 },
   }), ctx('it')), 'Giorno operativo aperto da 4.5 h');
@@ -924,7 +924,7 @@ test('source writes, tasks, work-day imports and return-to-origin invalidate the
 
 test('the service worker, browser allowlists and styles ship the exceptions module', () => {
   assert.match(swSource, /'\.\/exceptions-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-153';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-154';/);
   const version = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(version >= 136, `cache version ${version}`);
   assert.match(browserC03, /'exceptions-ui\.mjs'/);
