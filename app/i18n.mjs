@@ -2459,7 +2459,7 @@ export const messages = {
     exceptionsOriginTitle: 'Aperto da Eccezioni',
     exceptionsOriginNote: 'Dettaglio aperto dalla Dashboard eccezioni.',
     exceptionsOwnerPrefix: 'Atteso',
-    exceptionsOwnerUnknown: 'Proprietario non determinato',
+    exceptionsOwnerUnknown: 'Amministratore non determinato',
     exceptionsOwner_ncr_author: 'Autore / Quality',
     exceptionsOwner_ncr_verifier: 'Verificatore / Quality',
     exceptionsOwner_owner_or_verifier: 'Amministratore / Verificatore',

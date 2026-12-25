@@ -257,7 +257,7 @@ test('an allClear with uncovered areas says partial coverage and never all clear
       complete: false,
     },
   }, ctx('it'));
-  assert.match(unknown, /Regola sconosciuta[\s\S]*Modulo · Proprietario non determinato · Vista non determinata/);
+  assert.match(unknown, /Regola sconosciuta[\s\S]*Modulo · Amministratore non determinato · Vista non determinata/);
   assert.match(unknown, /Area non dichiarata[\s\S]*Motivo non disponibile · Priorità non disponibile/);
   assert.doesNotMatch(unknown, /exceptions[A-Z_]/);
 });
@@ -924,7 +924,7 @@ test('source writes, tasks, work-day imports and return-to-origin invalidate the
 
 test('the service worker, browser allowlists and styles ship the exceptions module', () => {
   assert.match(swSource, /'\.\/exceptions-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-147';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-148';/);
   const version = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(version >= 136, `cache version ${version}`);
   assert.match(browserC03, /'exceptions-ui\.mjs'/);
