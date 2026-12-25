@@ -189,7 +189,9 @@ async function session(env, viewport, { mobile = false, loseInspectionResponse =
 }
 
 async function checkTaskForward(page, env) {
-  const taskFromToday = page.locator(`[data-command=today-open][data-kind=task][data-id="${env.task.id}"]`);
+  // The blocked task now also appears in the owner's site overview queue
+  // (F-07a): every constraint stays on the blocker opener, the first match.
+  const taskFromToday = page.locator(`[data-command=today-open][data-kind=task][data-id="${env.task.id}"]`).first();
   await taskFromToday.click();
   await page.waitForURL(url => url.hash === '#tasks');
   await page.locator('#task-results').waitFor({ state: 'visible' });
@@ -288,10 +290,12 @@ async function readPath(s, env) {
     assert.ok(reads.some(read => read.pathname === pathname && read.hash === '#today' &&
       Array.isArray(read.body) && read.body.some(item => item.id === id)), `Today did not load ${pathname} with C03`);
   }
-  assert.equal(await row.count(), 1);
+  assert.equal(await row.count(), 2);
+  // The open deviation appears twice for the site owner: in the work list and
+  // in the site overview queue added by F-07a. Both rows open the same record.
   await noOverflow(page);
   await checkTaskForward(page, env);
-  await row.click();
+  await row.first().click();
   await hasText(page.locator('#modal [data-detail-panel=data]'), 'Synthetic access clearance awaited');
   assert.equal(new URL(page.url()).hash, '#today');
   await hasText(page.locator('#modal [data-detail-panel=data]'), 'DEMO-C03');

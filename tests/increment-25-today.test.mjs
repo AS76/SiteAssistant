@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { validDate, initialView, todayActions, todayBlockedTaskMeta, recentActions, visibleModules, filterSortRecords, corePermissions, allowedTransitions, defaultViewState, navHubs, hubForView, counts, deviationManagementCount } from '../app/domain.mjs';
+import { validDate, initialView, todayActions, todayBlockedTaskMeta, todayRoleQueues, recentActions, visibleModules, filterSortRecords, corePermissions, allowedTransitions, defaultViewState, navHubs, hubForView, counts, deviationManagementCount } from '../app/domain.mjs';
 import { navLabel, renderHubBar, renderSubStrip, renderMobileNav } from '../app/navigation.mjs';
 import { messages } from '../app/i18n.mjs';
 import { createOfflineStore, overlayPending, taskLocationNeedsReview } from '../app/offline.mjs';
@@ -149,7 +149,8 @@ function todayUi({ tasks = [], diary = [], snapshots = {}, modules = {}, memberR
     coreCache: new Map(), role: () => memberRole, canWriteTask: () => ['owner', 'editor', 'verifier'].includes(memberRole),
     permissions: () => corePermissions(memberRole), currentModules: () => modules,
     moduleVisible: module => visibleModules([module], modules).length > 0,
-    todayActions, todayBlockedTaskMeta, recentActions, filterSortRecords, allowedTransitions, hasOpenProgressSteps, counts, deviationManagementCount, taskLocationNeedsReview,
+    QUALITY_WIR_LIST_LIMIT: 500, QUALITY_ITP_LIST_LIMIT: 500, QUALITY_NCR_LIST_LIMIT: 500,
+    todayActions, todayBlockedTaskMeta, todayRoleQueues, recentActions, filterSortRecords, allowedTransitions, hasOpenProgressSteps, counts, deviationManagementCount, taskLocationNeedsReview,
     today: () => day, diaryDayAge: () => 0, operationalDay: () => ({ date: day, shift: 'day' }), validDate, notebookTime: () => '',
     language, t: key => messages[context.language][key], timeLabel: value => value,
     siteTasks: () => context.state.tasks.filter(row => row.siteId === context.siteId),
@@ -234,9 +235,18 @@ for (const [language, labels] of Object.entries(contextLabels)) {
     assert.match(card, new RegExp(`data-command="today-open" data-kind="task" data-id="known"[^>]*>${labels.open}`));
     const unknown = rowMarkup(html, 'unknown'), dueToday = rowMarkup(html, 'due-today');
     assert.ok(unknown && dueToday, 'all secondary blockers are explicit rows');
+    // The blocker area lists each block exactly once. Since F-07a a personal
+    // block also returns in the assigned-to-me queue, so the count is scoped
+    // to the area before the verification section.
+    const blockerArea = html.slice(0, html.indexOf('id="today-verify-heading"'));
     for (const id of ['known', 'unknown', 'due-today', 'future-blocked']) {
-      assert.equal((html.match(new RegExp(`data-id="${id}"`, 'g')) || []).length, 1, `${id} appears exactly once`);
+      assert.equal((blockerArea.match(new RegExp(`data-id="${id}"`, 'g')) || []).length, 1, `${id} appears exactly once`);
     }
+    // The personal queue claims the assigned blocks (executor of record) and
+    // never the one assigned to somebody else.
+    const mineArea = html.match(/aria-labelledby="today-mine-heading"[\s\S]*?<\/section>/)?.[0] ?? '';
+    for (const id of ['known', 'due-today', 'future-blocked']) assert.ok(mineArea.includes(`data-id="${id}"`), `${id} in the personal queue`);
+    assert.doesNotMatch(mineArea, /data-id="unknown"/);
     assert.ok(html.indexOf('class="today-block"') < html.indexOf(unknown));
     assert.ok(html.indexOf(unknown) < html.indexOf(dueToday));
     assert.ok(html.indexOf(dueToday) < html.indexOf(rowMarkup(html, 'future-blocked')));
@@ -637,7 +647,7 @@ test('every verification card keeps its detail control even without transition r
 
 test('complete data with only upcoming work produces the calm banner and keeps quick actions on Today', () => {
   const { context, nodes } = todayUi({ offline: true, diary: [{ siteId: 'site-a', date: day }],
-    tasks: [task('future', { due: '2026-04-16' })], snapshots: { 'site-a': { progress: [], deviations: [] } } });
+    tasks: [task('future', { due: '2026-04-16', executor_id: 'other' })], snapshots: { 'site-a': { progress: [], deviations: [] } } });
   context.renderToday();
   const html = nodes['#main'].innerHTML;
   assert.match(html, /class="calm-banner"/);
@@ -660,16 +670,21 @@ test('quick actions in the empty state respect writer permissions', () => {
   assert.match(html, /data-action="progress"(?![^>]*disabled)/);
 });
 
-test('the single calm-day gate fails closed on omitted, busy, partial, handover or failed-queue inputs', () => {
+test('the single calm-day gate fails closed on omitted, busy, partial, handover, failed-queue or role-queue inputs', () => {
   const { context } = todayUi();
-  const clear = { blockedTasks: [], verifyRows: [], workRows: [], diaryNext: null, incomplete: false, offlineFailedOps: false };
+  const clear = { blockedTasks: [], verifyRows: [], workRows: [], diaryNext: null, incomplete: false, offlineFailedOps: false,
+    queues: { verify: [], mine: [], site: [], quality: [] } };
   assert.equal(context.shouldShowCalmToday(clear), true);
+  const emptyQueues = [{}, { verify: [] }, { verify: [], mine: [] }, { verify: [], mine: [], site: [] }, null, undefined];
   for (const input of [
     { ...clear, blockedTasks: undefined }, { ...clear, verifyRows: undefined }, { ...clear, workRows: undefined },
     { ...clear, blockedTasks: [{}] }, { ...clear, verifyRows: [{}] }, { ...clear, workRows: [{}] },
     { ...clear, diaryNext: {} }, { ...clear, diaryNext: undefined }, { ...clear, incomplete: true },
     { ...clear, incomplete: undefined }, { ...clear, offlineFailedOps: true }, { ...clear, offlineFailedOps: undefined },
-  ]) assert.equal(context.shouldShowCalmToday(input), false);
+    ...emptyQueues.map(queues => ({ ...clear, queues })),
+    ...Object.keys(clear.queues).map(queue => ({ ...clear, queues: { ...clear.queues, [queue]: [{}] } })),
+    { ...clear, queues: { ...clear.queues, quality: 'no list' } },
+  ]) assert.equal(context.shouldShowCalmToday(input), false, JSON.stringify(input));
 });
 
 test('partial resources never become a calm empty day and retain actionable retry states', async () => {
@@ -737,4 +752,83 @@ test('all open deviations remain actionable in work without task budget truncati
     context.openTodayAction({ dataset: { kind: 'deviation', id } });
   }
   assert.deepEqual(details, [['deviations', 'first'], ['deviations', 'second'], ['deviations', 'third']]);
+});
+
+test('Today requests the quality lists when the quality module is visible and the site defaults', async () => {
+  const seen = [];
+  const ui = todayUi({ modules: { quality: true } });
+  ui.context.moduleVisible = (module, targetSite) => (targetSite === undefined || targetSite === 'site-a')
+    && visibleModules([module], ui.context.currentModules()).length > 0;
+  ui.context.freshApi = { ...ui.context.freshApi,
+    listQualityWirs: async () => { seen.push('wirs'); return []; },
+    listQualityItpPoints: async () => { seen.push('itp'); return []; },
+    listQualityNcrs: async () => { seen.push('ncr'); return []; } };
+  ui.context.QUALITY_WIR_LIST_LIMIT = 500; ui.context.QUALITY_ITP_LIST_LIMIT = 500; ui.context.QUALITY_NCR_LIST_LIMIT = 500;
+  ui.context.renderToday(); await ui.settle();
+  assert.deepEqual(seen.sort(), ['itp', 'ncr', 'wirs']);
+});
+
+test('cached deviations stay out of the site overview when the deviations module is denied', () => {
+  const deviations = [{ id: 'dev-1', title: 'Synthetic hidden deviation', status: 'open', creationDate: '2026-04-16' }];
+  const denied = todayUi({ offline: true, memberRole: 'editor', modules: { deviations: false }, snapshots: { 'site-a': { deviations } } });
+  denied.context.renderToday();
+  assert.doesNotMatch(denied.nodes['#main'].innerHTML, /Synthetic hidden deviation/);
+  const allowed = todayUi({ offline: true, memberRole: 'editor', snapshots: { 'site-a': { deviations } } });
+  allowed.context.renderToday();
+  assert.match(allowed.nodes['#main'].innerHTML, /Synthetic hidden deviation/);
+});
+
+test('quality signals show translated status labels in the Today meta', async () => {
+  const ui = todayUi({ modules: { quality: true } });
+  ui.context.moduleVisible = (module, targetSite) => (targetSite === undefined || targetSite === 'site-a')
+    && visibleModules([module], ui.context.currentModules()).length > 0;
+  ui.context.operationalDay = instant => ({ date: instant ? new Date(instant).toISOString().slice(0, 10) : day, shift: 'day' });
+  ui.context.QUALITY_WIR_LIST_LIMIT = 500; ui.context.QUALITY_ITP_LIST_LIMIT = 500; ui.context.QUALITY_NCR_LIST_LIMIT = 500;
+  ui.context.freshApi = { ...ui.context.freshApi,
+    listQualityWirs: async () => [{ id: 'w1', displayNumber: 'WIR-0001', title: 'Synthetic WIR', status: 'requested', requestedAt: '2026-04-01' }],
+    listQualityItpPoints: async () => [], listQualityNcrs: async () => [] };
+  ui.context.renderToday(); await ui.settle(); ui.context.renderToday();
+  const html = ui.nodes['#main'].innerHTML;
+  assert.match(html, /Synthetic WIR/);
+  assert.ok(html.includes(messages.it.wirStatusRequested));
+  assert.doesNotMatch(html, /wirStatusRequested/);
+});
+
+test('a quality list capped at the list limit marks Today data incomplete', async () => {
+  const ui = todayUi({ modules: { quality: true } });
+  ui.context.moduleVisible = (module, targetSite) => (targetSite === undefined || targetSite === 'site-a')
+    && visibleModules([module], ui.context.currentModules()).length > 0;
+  ui.context.QUALITY_WIR_LIST_LIMIT = 500; ui.context.QUALITY_ITP_LIST_LIMIT = 500; ui.context.QUALITY_NCR_LIST_LIMIT = 500;
+  ui.context.freshApi = { ...ui.context.freshApi,
+    listQualityWirs: async () => [], listQualityItpPoints: async () => [],
+    listQualityNcrs: async () => Array.from({ length: 500 }, (_, i) => ({ id: `n${i}`, status: 'closed' })) };
+  ui.context.renderToday(); await ui.settle(); ui.context.renderToday();
+  const html = ui.nodes['#main'].innerHTML;
+  assert.ok(html.includes(messages.it.todayPartialTitle));
+  assert.ok(html.includes(messages.it.todayResourceCapped));
+  assert.doesNotMatch(html, /class="calm-banner"/);
+});
+
+test('Today retry reloads a failed quality list', async () => {
+  let calls = 0;
+  const ui = todayUi({ modules: { quality: true } });
+  ui.context.moduleVisible = (module, targetSite) => (targetSite === undefined || targetSite === 'site-a')
+    && visibleModules([module], ui.context.currentModules()).length > 0;
+  ui.context.QUALITY_WIR_LIST_LIMIT = 500; ui.context.QUALITY_ITP_LIST_LIMIT = 500; ui.context.QUALITY_NCR_LIST_LIMIT = 500;
+  ui.context.freshApi = { ...ui.context.freshApi,
+    listQualityWirs: async () => { calls += 1; if (calls === 1) throw new Error('Synthetic quality failure'); return []; },
+    listQualityItpPoints: async () => [], listQualityNcrs: async () => [] };
+  ui.context.renderToday(); await ui.settle();
+  assert.equal(calls, 1);
+  todayClick(ui.context, { command: 'today-retry', resource: 'wirs' });
+  await ui.settle();
+  assert.equal(calls, 2);
+});
+
+test('quality signal age follows the site operational day supplied by the caller', () => {
+  const row = { id: 'w1', status: 'requested', requestedAt: '2026-04-11T08:00:00-10:00' };
+  const queues = todayRoleQueues({ quality: { wirs: [row] }, userRole: 'owner', modules: { quality: true },
+    day: '2026-04-15', operationalDayOf: () => '2026-04-11' });
+  assert.equal(queues.quality.length, 1);
+  assert.equal(queues.quality[0].days, 4);
 });

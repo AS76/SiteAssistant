@@ -1,4 +1,4 @@
-import { formatDisplayNumber, formatDateInput, parseDateInput, initialView, todayActions, todayBlockedTaskMeta, recentActions, defaultViewState, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, TASK_COLUMNS, REPORT_PROGRESS_COLUMNS, REPORT_DEVIATION_COLUMNS, reportProgressRows, reportDeviationRows, offlineBannerState, STATUSES, PRIORITIES, today, validDate, allowedTransitions, transitionRequirements, counts, csvCell, taskPayload, diaryPayload, transitionPayload, DEVIATION_STATUSES, groupDeviationRows, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, IMPACT_STATUSES, IMPACT_RESULTS, TOOL_STATUSES, TASK_KINDS, taskKindLabelKey, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, weeklyBookingHours, flattenWbs, navHubs, visibleModules, toolCompanies, filterTools, toolStatusLabelKey, filterCertifications, certificationCounts, CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts } from './domain.mjs';
+import { formatDisplayNumber, formatDateInput, parseDateInput, initialView, todayActions, todayBlockedTaskMeta, todayRoleQueues, recentActions, defaultViewState, sanitizeViewState, viewStatePayload, lightTaskRows, transitionNeedsDialog, TASK_COLUMNS, REPORT_PROGRESS_COLUMNS, REPORT_DEVIATION_COLUMNS, reportProgressRows, reportDeviationRows, offlineBannerState, STATUSES, PRIORITIES, today, validDate, allowedTransitions, transitionRequirements, counts, csvCell, taskPayload, diaryPayload, transitionPayload, DEVIATION_STATUSES, groupDeviationRows, DEVIATION_MANAGEMENT_FILTER, isDeviationInManagement, deviationManagementCount, deviationStatusLabelKey, IMPACT_STATUSES, IMPACT_RESULTS, TOOL_STATUSES, TASK_KINDS, taskKindLabelKey, impactTransitions, corePermissions, filterSortRecords, impactTotals, groupBookings, weeklyBookingHours, flattenWbs, navHubs, visibleModules, toolCompanies, filterTools, toolStatusLabelKey, filterCertifications, certificationCounts, CERT_CATEGORIES, CERT_STATUSES, certCategoryLabelKey, certStatusLabelKey, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts } from './domain.mjs';
 import { createApi, DEFAULT_BASE_URL } from './api.mjs';
 import { navLabel, renderHubBar, renderSubStrip, renderMobileNav, renderMoreMenu } from './navigation.mjs';
 import { supportsPasskeys, runPasskey } from './webauthn-client.mjs';
@@ -1368,12 +1368,17 @@ function todayReviewActions(item, primary = false) {
     : item.canResume ? taskActionButton(item.id, 'to_verify', t('taskResume'), { ...options, resume: true }) : '';
   return actions ? `<div class="notebook-actions today-review-actions">${actions}</div>` : '';
 }
-function shouldShowCalmToday({ blockedTasks, verifyRows, workRows, diaryNext, incomplete, offlineFailedOps }) {
+function shouldShowCalmToday({ blockedTasks, verifyRows, workRows, diaryNext, incomplete, offlineFailedOps, queues = null }) {
   // This is the single calm-day gate. Required real inputs fail closed when a
   // caller omits them or conflates an unavailable resource with an empty one.
+  // The role queues close the same way: a missing queues object is not an
+  // empty day, and a personal, site or quality signal is never a calm day.
+  const queueRows = queues == null ? null : [queues.verify, queues.mine, queues.site, queues.quality];
   return [blockedTasks, verifyRows, workRows].every(rows => Array.isArray(rows))
     && blockedTasks.length === 0 && verifyRows.length === 0 && workRows.length === 0
-    && diaryNext === null && incomplete === false && offlineFailedOps === false;
+    && diaryNext === null && incomplete === false && offlineFailedOps === false
+    && queueRows !== null && queueRows.every(rows => Array.isArray(rows))
+    && queueRows.every(rows => rows.length === 0);
 }
 function todayBlockCard(task, day) {
   const { blockNote, overdueDays } = todayBlockedTaskMeta(task, day);
@@ -1453,15 +1458,25 @@ function todayQueueMarkup(queue) {
 }
 function renderToday() {
   const day = operationalDay().date;
-  const resources = ['progress', 'deviations'].filter(moduleVisible).map(name => {
+  // The quality lists join progress and deviations with the same resource
+  // pattern, but only inside the strict quality module and online: they are
+  // never cached for offline Today and hidden modules are never requested.
+  const qualityVisible = moduleVisible('quality');
+  const resourceNames = qualityVisible ? ['progress', 'deviations', 'wirs', 'itp', 'quality'] : ['progress', 'deviations'];
+  // A quality list capped at the bounded list limit is incomplete news: the
+  // newest records may hide older signals, so Today must not claim full data.
+  const qualityListCaps = { wirs: QUALITY_WIR_LIST_LIMIT, itp: QUALITY_ITP_LIST_LIMIT, quality: QUALITY_NCR_LIST_LIMIT };
+  const resources = resourceNames.filter(name => moduleVisible(name)).map(name => {
     const entry = offline ? null : coreResource(name);
     const cached = state.todayResources?.[siteId]?.[name];
     const denied = [401, 403].includes(entry?.error?.status);
+    const capped = !denied && qualityListCaps[name] && Array.isArray(entry?.data) && entry.data.length >= qualityListCaps[name];
     const status = denied ? null : offline ? (cached ? 'todayCached' : 'todayUnavailableOffline')
-      : entry.pending ? 'loading' : entry.error ? 'todayResourceError' : !entry.data.length ? 'todayResourceEmpty' : null;
+      : entry.pending ? 'loading' : entry.error ? 'todayResourceError' : !entry.data.length ? 'todayResourceEmpty' : capped ? 'todayResourceCapped' : null;
     return { name, entry, status, denied };
   });
-  const incomplete = resources.some(({ entry, status, denied }) => !denied && (entry?.pending || entry?.error || status === 'todayUnavailableOffline'));
+  const incomplete = resources.some(({ entry, status, denied }) => !denied && (entry?.pending || entry?.error
+    || status === 'todayUnavailableOffline' || status === 'todayResourceCapped'));
   const resourceStates = resources.filter(row => row.status).map(({ name, entry, status }) => {
     const label = `${t(name)} · ${t(status)}`;
     return `<p class="notebook-meta" role="${entry?.error ? 'alert' : 'status'}">${esc(label)}${entry?.pending ? todaySkeleton() : ''}${entry?.error ? ` ${button('retry', 'today-retry', `data-resource="${name}"`)}` : ''}</p>`;
@@ -1470,6 +1485,23 @@ function renderToday() {
   const diaryVisible = moduleVisible('diary');
   const tasks = tasksVisible ? filterSortRecords(siteTasks().filter(task => task.status !== 'closed'), {},
     [{ key: 'due' }, { key: 'title' }, { key: 'id' }]).map(task => todayTaskItem(task, day)) : [];
+  const deviationRows = offline ? state.todayResources?.[siteId]?.deviations
+    : resources.find(({ name }) => name === 'deviations')?.entry?.data;
+  // Role queues (F-07a): every queue is keyed by real assignments and
+  // permissions, and quality signals only exist from loaded lists.
+  const qualityLists = {};
+  for (const { name, entry, denied } of resources) {
+    if (!['wirs', 'itp', 'quality'].includes(name) || denied) continue;
+    if (entry?.pending || entry?.error || !Array.isArray(entry?.data)) continue;
+    qualityLists[name === 'wirs' ? 'wirs' : name === 'itp' ? 'itps' : 'ncrs'] = entry.data;
+  }
+  const queues = todayRoleQueues({
+    tasks: tasksVisible ? siteTasks() : [],
+    deviations: moduleVisible('deviations') && Array.isArray(deviationRows) ? deviationRows : [],
+    quality: qualityLists, userId: session?.user.id, userRole: role(),
+    modules: currentModules(), canReview: canReviewTask, day,
+    operationalDayOf: instant => operationalDay(new Date(instant)).date,
+  });
   const review = tasks.filter(item => item.inVerification);
   const verify = review.filter(item => item.status === 'to_verify');
   const blockedTasks = tasksVisible ? filterSortRecords(siteTasks().filter(task => task.status === 'blocked'), {},
@@ -1505,8 +1537,6 @@ function renderToday() {
     const taskCounts = counts(siteTasks(), day);
     kpis.push(['todayKpiBlocked', taskCounts.blocked], ['todayKpiVerify', taskCounts.review], ['todayKpiOverdue', taskCounts.overdue]);
   }
-  const deviationRows = offline ? state.todayResources?.[siteId]?.deviations
-    : resources.find(({ name }) => name === 'deviations')?.entry?.data;
   if (moduleVisible('deviations') && Array.isArray(deviationRows)) kpis.push(['todayKpiDeviations', deviationManagementCount(deviationRows)]);
   const ribbonKeys = { todayKpiBlocked: 'todayRibbonBlocked', todayKpiVerify: 'todayRibbonVerify', todayKpiOverdue: 'todayRibbonOverdue', todayKpiDeviations: 'todayRibbonDeviations' };
   const kpiStrip = kpis.length ? `<ul class="kpi-ribbon" aria-label="${esc(t('today'))}">${kpis.map(([key, value]) =>
@@ -1518,13 +1548,46 @@ function renderToday() {
   const verifyRows = review;
   const verifyNote = verifyRows.length && verifyRows.every(item => item.reviewDenied)
     ? `<p class="note today-verify-note">${t('verifyNoPermission')}</p>` : '';
+  const verifyAreaIds = new Set(review.map(item => item.id));
+  const itemById = new Map(tasks.map(item => [item.id, item]));
+  const lateDays = due => validDate(due) && validDate(day) && due < day
+    ? Math.round((Date.parse(day) - Date.parse(due)) / 86_400_000) : 0;
+  const personalTaskItem = (row, meta = []) => {
+    const item = itemById.get(row.id);
+    return item ? { ...item, meta: [...meta, ...item.meta] } : null;
+  };
+  // A verification row never repeats in the personal queue: the verification
+  // queue above already shows it (F-07a dedup).
+  const mineItems = queues.mine.filter(row => !verifyAreaIds.has(row.id))
+    .map(row => personalTaskItem(row)).filter(Boolean);
+  const siteItems = queues.site.map(row => row.kind === 'task'
+    ? personalTaskItem(row, row.signal === 'overdue'
+      ? [t(lateDays(row.due) === 1 ? 'todayLateDay' : 'todayLateDays').replace('{days}', lateDays(row.due))] : [])
+    : {
+      kind: 'deviation', id: row.id, title: row.title, status: row.status,
+      meta: [t('todayReadOnly'), !Object.hasOwn(notebookStates, row.status) && t(row.status)],
+    }).filter(Boolean);
+  // Quality rows carry the canonical code beside the title (F-08) and read-only
+  // labels from the existing status vocabulary.
+  const qualityStatusKeys = { wir: 'wirStatusRequested', itp: 'itpStatusReady',
+    issued: 'qualityStatusIssued', response_recorded: 'qualityStatusResponseRecorded' };
+  const todayQualityRow = row => {
+    const meta = [t({ wir: 'wirs', itp: 'itp', ncr: 'quality' }[row.kind]),
+      t(qualityStatusKeys[row.kind === 'ncr' ? row.status : row.kind] || 'coreUnknown'),
+      row.days != null && row.days >= 0 ? t(row.days === 1 ? 'todayQualityWaitDay' : 'todayQualityWaitDays').replace('{days}', row.days) : ''].filter(Boolean);
+    return `<li class="op-row today-quality-row"><button type="button" class="today-row" data-command="today-open" data-kind="${esc(row.kind)}" data-id="${esc(row.id)}">
+      <span class="today-row-main"><strong>${esc(row.title)}</strong><span class="today-record-id num">${esc(row.code || row.id)}</span>
+        <span class="notebook-meta">${esc(meta.join(' · '))}</span></span>
+      <span class="today-row-mark" aria-hidden="true">${icon(row.kind === 'ncr' ? 'quality' : row.kind)}<span>›</span></span>
+    </button></li>`;
+  };
   const recent = tasksVisible ? recentActions({ tasks: siteTasks() }).map(item => ({
     ...item, kind: 'recent', status: 'closed', time: item.date,
     meta: [item.date ? timeLabel(item.date) : t('todayClosureUnknown')],
   })) : [];
-  const section = (id, title, rows, head = '') => rows.length ? `<section aria-labelledby="${id}">
+  const section = (id, title, rows, head = '', render = item => notebookRow(item, false, '')) => rows.length ? `<section aria-labelledby="${id}">
     <div class="notebook-section-head"><h2 id="${id}">${t(title)}</h2><span class="num">${rows.length}</span></div>
-    ${head}<ul class="op-list today-list">${rows.map(item => notebookRow(item, false, '')).join('')}</ul></section>` : '';
+    ${head}<ul class="op-list today-list">${rows.map(render).join('')}</ul></section>` : '';
   const verifyCard = item => `<article class="verify-card">
     <div class="verify-card-top">${notebookState(item.status)}${item.time ? notebookTime(item.time) : (item.due ? `<time class="verify-time num" datetime="${esc(item.due)}">${esc(dateLabel(item.due))}</time>` : '')}</div>
     <h3>${esc(item.title)}</h3>
@@ -1534,8 +1597,12 @@ function renderToday() {
   const workRow = item => `<li class="op-row work-row"><button type="button" class="work-row-main" data-command="today-open" data-kind="${esc(item.kind)}" data-id="${esc(item.id)}"><strong>${esc(item.title)}</strong><span>${esc(item.meta.filter(Boolean).join(' · '))}</span></button>${item.status ? notebookState(item.status) : ''}</li>`;
   const queue = todayQueueModel();
   const offlineFailedOps = queue.failed > 0 || queue.needsProvenance > 0;
-  const nothingAtAll = !blockedTask && !verifyRows.length && !workRows.length && !diaryNext;
-  const calmDay = shouldShowCalmToday({ blockedTasks, verifyRows, workRows, diaryNext, incomplete, offlineFailedOps });
+  // The role queues count as content: with any personal, site or quality row
+  // the day is not "nothing at all", and the calm gate below fails open only
+  // when every queue is an empty array.
+  const nothingAtAll = !blockedTask && !verifyRows.length && !workRows.length && !diaryNext
+    && !mineItems.length && !siteItems.length && !queues.quality.length;
+  const calmDay = shouldShowCalmToday({ blockedTasks, verifyRows, workRows, diaryNext, incomplete, offlineFailedOps, queues });
   const calmAction = diaryVisible ? button('todayOpenShiftDiary', 'today-diary', '', 'notebook-primary')
     : (tasksVisible || upcoming.length) ? `<button type="button" data-command="today-see-upcoming">${esc(t('todaySeeUpcoming'))}</button>` : '';
   const calm = calmDay ? `<section class="calm-banner" role="status" aria-labelledby="today-calm-title">
@@ -1573,6 +1640,9 @@ function renderToday() {
         ${handover}
         <div class="queue-head"><h2 id="today-work-heading">${t('todayWork')}</h2><span class="queue-count num">${workRows.length}</span></div>
         ${workRows.length ? `<ul class="op-list work-list">${workRows.map(workRow).join('')}</ul>` : `<p class="notebook-meta">${esc(t('todayWorkEmpty'))}</p>`}
+        ${section('today-mine-heading', 'todayMineQueue', mineItems)}
+        ${section('today-site-heading', 'todaySiteQueue', siteItems)}
+        ${section('today-quality-heading', 'todayQualityQueue', queues.quality, '', todayQualityRow)}
       </section>`}
       <div class="today-aside-area">${kpiStrip}</div>
       <div class="today-quick-area">
@@ -1597,6 +1667,15 @@ function openTodayAction(control) {
     if (todayResource('progress').some(item => item.id === id)) target = { view: 'progress', filters: { id } };
   } else if (kind === 'deviation') {
     if (todayResource('deviations').some(item => item.id === id)) target = { view: 'deviations', filters: { id } };
+  } else if (kind === 'wir' || kind === 'itp' || kind === 'ncr') {
+    // Quality signals reuse the exceptions navigation: the target view loads
+    // its list and the same record already rendered in Today opens in detail.
+    const targetView = { wir: 'wirs', itp: 'itp', ncr: 'quality' }[kind];
+    if (!coreData(targetView).some(row => row?.id === id) || !moduleVisible(targetView)) return;
+    originContext = null;
+    pendingExceptionDetail = { view: targetView, id };
+    go(targetView);
+    return;
   } else {
     target = currentTodayActions().find(row => row.id === id && row.kind === kind)?.target;
   }
@@ -2918,6 +2997,12 @@ function coreResource(name, loader) {
     workDays: () => freshApi.listWorkDays({ siteId: selected }), employees: () => freshApi.listEmployees({ siteId: selected }),
     workforceSummary: () => freshApi.workforceSummary({ siteId: selected, ...summaryFilters() }),
     workforcePresence: () => freshApi.workforcePresence({ siteId: selected, date: operationalDay().date }),
+    // Today reads the strict quality module online only, straight from the same
+    // bounded list routes the quality views use: no new endpoint, and errors
+    // (denials included) stay visible instead of collapsing to an empty list.
+    wirs: () => freshApi.listQualityWirs(selected, { limit: QUALITY_WIR_LIST_LIMIT }),
+    itp: () => freshApi.listQualityItpPoints(selected, { limit: QUALITY_ITP_LIST_LIMIT }),
+    quality: () => freshApi.listQualityNcrs(selected, { limit: QUALITY_NCR_LIST_LIMIT }),
     wbs: async () => {
       if (wbsLoad?.promise) await wbsLoad.promise;
       if (siteId !== selected || coreCache.get(selected) !== cache) return [];
@@ -2928,7 +3013,8 @@ function coreResource(name, loader) {
     },
   };
   const resourceUser = session?.user.id;
-  const dependencyModule = ({ progressTypes: 'progress', progressStatus: 'progress', wbs: 'wbs', progress: 'progress' })[name];
+  const dependencyModule = ({ progressTypes: 'progress', progressStatus: 'progress', wbs: 'wbs', progress: 'progress',
+    wirs: 'quality', itp: 'quality', quality: 'quality' })[name];
   entry.promise = (dependencyModule && !moduleVisible(dependencyModule) ? Promise.resolve([]) : (loader || loaders[name])()).then(data => {
     entry.data = data;
     if (!loader && coreCache.get(selected) === cache && cache.get(name) === entry && session?.user.id === resourceUser) rememberTodayResource(name, data, selected);
@@ -3433,9 +3519,15 @@ function invalidateReferenceCaches(selected) {
   if (typeof itpReferenceCache !== 'undefined') invalidateReferenceCache(itpReferenceCache, selected);
   if (typeof punchReferenceCache !== 'undefined') invalidateReferenceCache(punchReferenceCache, selected);
 }
+function invalidateTodayQualityCache(selected) {
+  const cache = coreCache.get(selected);
+  if (!cache) return;
+  for (const name of ['wirs', 'itp', 'quality']) cache.delete(name);
+}
 function invalidateQuality(selected) {
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
   for (const key of [...qualityCache.keys()]) if (key.startsWith(prefix)) qualityCache.delete(key);
+  invalidateTodayQualityCache(selected);
   invalidateReferenceCaches(selected);
   // The WIR inspection links one of these NCRs: a new or changed record must not
   // be offered from a stale reference list.
@@ -3711,6 +3803,7 @@ function wirCacheKey(user, selected, filters) {
 function invalidateWirs(selected) {
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
   for (const key of [...wirCache.keys()]) if (key.startsWith(prefix)) wirCache.delete(key);
+  invalidateTodayQualityCache(selected);
   // Places and NCR references can change outside this view (Places screen,
   // NCR register), so a WIR refresh must not reuse a stale reference list.
   wirPlacesCache.delete(selected);
@@ -4397,6 +4490,7 @@ function itpCacheKey(user, selected, filters) {
 function invalidateItps(selected) {
   const prefix = `${session?.user?.id ?? ''}:${selected}:`;
   for (const key of [...itpCache.keys()]) if (key.startsWith(prefix)) itpCache.delete(key);
+  invalidateTodayQualityCache(selected);
   itpReferenceCache.delete(`${session?.user?.id ?? ''}:${selected}`);
   invalidateReferenceCaches(selected);
 }
@@ -9789,7 +9883,7 @@ document.addEventListener('click', event => {
     },
     'today-retry': () => {
       const name = target.dataset.resource;
-      if (view !== 'today' || offline || !['progress', 'deviations'].includes(name) || !moduleVisible(name)) return;
+      if (view !== 'today' || offline || !['progress', 'deviations', 'wirs', 'itp', 'quality'].includes(name) || !moduleVisible(name)) return;
       coreCache.get(siteId)?.delete(name); render();
     },
     'today-photo-target': () => openTodayPhoto(target.dataset.entityType, id),

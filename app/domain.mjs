@@ -287,6 +287,110 @@ export function recentActions({ tasks = [] }) {
     return String(b.due || '').localeCompare(String(a.due || '')) || String(a.id).localeCompare(String(b.id));
   }).slice(0, 3).map(task => ({ id: task.id, title: task.title, date: closure(task), target: { view: 'tasks', filters: { id: task.id } } }));
 }
+// The Today role queues (F-07a). Queues are defined by real assignments and
+// permissions, never by guessed professional profiles: "mine" compares user
+// ids, "verify" delegates to the review permission the shell already enforces,
+// "site" exists only for the operational authority roles and "quality" only
+// inside the strict quality module. Rows carry contract fields and translation
+// keys, never UI text, and an unreadable resource yields no row.
+export const TODAY_QUALITY_PENDING_DAYS = 3;
+const TODAY_QUEUE_SITE_ROLES = new Set(['owner', 'editor']);
+const TODAY_NCR_DECISION_STATUSES = new Set(['issued', 'response_recorded']);
+const TODAY_QUALITY_SIGNAL_ORDER = { wir: 0, itp: 1, ncr: 2 };
+const queuePick = (row, ...keys) => {
+  for (const key of keys) if (row?.[key] != null) return row[key];
+  return null;
+};
+// Whole days between an instant and the operational day: a missing or invalid
+// instant is null so the caller never invents an age.
+const signalAgeDays = (instant, day, operationalDayOf = null) => {
+  if (typeof instant !== 'string' || !validDate(day)) return null;
+  // Age is measured in the site's operational calendar: the instant becomes
+  // the operational date of its own timezone and cutoff, not UTC midnight.
+  const instantDay = typeof operationalDayOf === 'function' ? operationalDayOf(instant) : null;
+  const from = instantDay && validDate(instantDay) ? Date.parse(`${instantDay}T00:00:00Z`) : Date.parse(instant);
+  const to = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+  return Math.floor((to - from) / 86_400_000);
+};
+export function todayRoleQueues({ tasks = [], deviations = [], quality = {}, userId = null, userRole = null,
+  modules = {}, canReview = null, day = null, operationalDayOf = null } = {}) {
+  const queues = { verify: [], mine: [], site: [], quality: [] };
+  const seen = new Set();
+  // Priority verify > mine > site > quality: earlier queues claim a row, and
+  // the same kind+id never appears twice across the queues.
+  const push = (queue, row) => {
+    const key = `${row.kind}:${row.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    queue.push(row);
+  };
+  const taskRow = (task, extra = {}) => ({ kind: 'task', id: task.id, title: task.title, status: task.status,
+    due: task.due ?? null, ...extra });
+  const orderedTasks = filterSortRecords((Array.isArray(tasks) ? tasks : [])
+    .filter(task => task && task.status !== 'closed'), {}, [{ key: 'due' }, { key: 'title' }, { key: 'id' }]);
+  for (const task of orderedTasks) {
+    if (task.status !== 'to_verify' || typeof canReview !== 'function' || !canReview(task)) continue;
+    push(queues.verify, taskRow(task, { inVerification: true }));
+  }
+  for (const task of orderedTasks) {
+    const executor = userId != null && task.executor_id === userId;
+    const verifier = userId != null && task.verifier_id === userId;
+    if (!executor && !verifier) continue;
+    push(queues.mine, taskRow(task, {
+      assignedAs: [executor ? 'executor' : null, verifier ? 'verifier' : null].filter(Boolean),
+      inVerification: task.status === 'to_verify',
+    }));
+  }
+  if (TODAY_QUEUE_SITE_ROLES.has(userRole)) {
+    for (const task of orderedTasks) if (task.status === 'blocked') push(queues.site, taskRow(task, { signal: 'blocked' }));
+    for (const task of orderedTasks) {
+      // Verification candidates belong to the verification flow above; the site
+      // overview lists execution overdues no other queue has claimed.
+      if (task.status === 'blocked' || task.status === 'to_verify' || !validDate(day)
+        || !validDate(task.due) || task.due >= day) continue;
+      push(queues.site, taskRow(task, { signal: 'overdue' }));
+    }
+    const openDeviations = filterSortRecords((Array.isArray(deviations) ? deviations : [])
+      .filter(row => ['open', 'approved', 'in_progress', 'work_completed'].includes(row?.status)), {},
+      [{ key: 'creationDate' }, { key: 'id' }]);
+    for (const row of openDeviations) push(queues.site, { kind: 'deviation', id: row.id,
+      title: row.title || row.description || row.id, status: row.status, due: null, signal: 'deviation' });
+  }
+  if (visibleModules(['quality'], modules).length) {
+    const qualitySignal = (kind, row, extra) => push(queues.quality, {
+      kind, id: row.id, view: { wir: 'wirs', itp: 'itp', ncr: 'quality' }[kind],
+      code: queuePick(row, 'displayNumber', 'display_number', 'code'), title: row.title ?? '',
+      status: row.status, ...extra,
+    });
+    // A WIR waits for inspection only in the real 'requested' status, and the
+    // signal starts after the pending threshold of whole days.
+    for (const row of Array.isArray(quality.wirs) ? quality.wirs : []) {
+      if (row?.status !== 'requested') continue;
+      const ageDays = signalAgeDays(queuePick(row, 'requestedAt', 'requested_at', 'createdAt', 'created_at'), day, operationalDayOf);
+      if (ageDays == null || ageDays <= TODAY_QUALITY_PENDING_DAYS) continue;
+      qualitySignal('wir', row, { days: ageDays });
+    }
+    // A hold point in 'ready' is immediate news: no threshold on the wait.
+    for (const row of Array.isArray(quality.itps) ? quality.itps : []) {
+      if (row?.type !== 'hold' || row?.status !== 'ready') continue;
+      qualitySignal('itp', row, { days: signalAgeDays(queuePick(row, 'updatedAt', 'updated_at', 'createdAt', 'created_at'), day, operationalDayOf) });
+    }
+    // An NCR needs a decision in 'issued' (response to record) and
+    // 'response_recorded' (response to accept or reject).
+    for (const row of Array.isArray(quality.ncrs) ? quality.ncrs : []) {
+      if (!TODAY_NCR_DECISION_STATUSES.has(row?.status)) continue;
+      const ageDays = signalAgeDays(queuePick(row, 'updatedAt', 'updated_at', 'createdAt', 'created_at'), day, operationalDayOf);
+      if (ageDays == null || ageDays <= TODAY_QUALITY_PENDING_DAYS) continue;
+      qualitySignal('ncr', row, { days: ageDays });
+    }
+    queues.quality.sort((a, b) => (TODAY_QUALITY_SIGNAL_ORDER[a.kind] ?? 9) - (TODAY_QUALITY_SIGNAL_ORDER[b.kind] ?? 9)
+      || (b.days ?? -1) - (a.days ?? -1)
+      || String(a.code ?? '').localeCompare(String(b.code ?? ''), 'en', { numeric: true })
+      || String(a.id).localeCompare(String(b.id)));
+  }
+  return queues;
+}
 export function csvCell(value) {
   let result = String(value ?? '');
   if (/^[\s\u0000-\u001f]*[=+@-]/u.test(result) || /^[\t\r\n]/u.test(result)) result = `'${result}`;

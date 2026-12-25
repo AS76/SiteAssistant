@@ -37,6 +37,7 @@ function reviewUi(language, { tasks = [task], role = 'verifier', userId = task.v
     ...domain, messages, language, state, siteId: task.siteId, pendingOps: [], modalVersion: 0,
     session: { user: { id: userId } }, actor: 'Synthetic user', offline: false, storageReady: false,
     role: () => role, moduleVisible: name => name === 'tasks', currentModules: () => ({ tasks: true, diary: false, progress: false, deviations: false }),
+    QUALITY_WIR_LIST_LIMIT: 500, QUALITY_ITP_LIST_LIMIT: 500, QUALITY_NCR_LIST_LIMIT: 500,
     operationalDay: () => ({ date: task.due }), notebookTime: () => '', timeLabel: value => value, dateLabel: value => value,
     personName: value => value || '—', taskWbsText: () => '—', dueMarkup: task => task.due,
     t: key => messages[language][key] ?? key, $: selector => ({ '#main': main, '#modal': modal, '#task-transition-error': alert })[selector],
