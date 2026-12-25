@@ -495,11 +495,22 @@ export function visibleModules(items, modules = {}) {
       (strictModules.has(target) ? modules[target] === true || modules[target] === 1 : modules[target] !== false);
   });
 }
+// F-20: the shell offers a view only when the role can really read it. The
+// viewer is the only active site role the server denies on HSE and
+// certifications (`corePermissions`), so those two views leave its navigation;
+// every other role keeps exactly the views it has today. A deep link still
+// lands on the permission-denied page: the filter mirrors the permission, it
+// hides nothing.
+export function roleVisibleViews(views, role) {
+  if (role !== 'viewer') return views;
+  const { hse, certifications } = corePermissions(role);
+  return views.filter(view => (view === 'hse' ? hse : view === 'certifications' ? certifications : true));
+}
 // The hubs with their visible items, in fixed order. A hub whose every view
 // is denied disappears from the shell instead of showing an empty section.
-export function navHubs(modules = {}) {
+export function navHubs(modules = {}, role = null) {
   return NAV_HUBS
-    .map(hub => ({ id: hub.id, label: hub.label, items: visibleModules(hub.items, modules) }))
+    .map(hub => ({ id: hub.id, label: hub.label, items: roleVisibleViews(visibleModules(hub.items, modules), role) }))
     .filter(hub => hub.items.length);
 }
 export function hubForView(view) {

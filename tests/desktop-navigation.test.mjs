@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { createContext, runInContext } from 'node:vm';
 import {
-  NAV_HUBS, navHubs, hubForView, initialView,
+  NAV_HUBS, navHubs, hubForView, initialView, corePermissions, roleVisibleViews,
 } from '../app/domain.mjs';
 import {
   NAV_ITEMS, MOBILE_BAR, navLabel, navHubIds, renderHubBar, renderSubStrip, renderMobileNav, renderMoreMenu,
@@ -191,13 +192,95 @@ test('the shell keeps no navigation state: no sa-nav-open, no storage in the pur
 });
 
 // ---------------------------------------------------------------------------
+// F-20: the navigation mirrors the real read permission of the role
+// ---------------------------------------------------------------------------
+
+test('F-20: a viewer loses HSE and certifications from every navigation point; the other roles lose nothing', () => {
+  // The filter is the real permission, not a cosmetic hide: the server denies both reads to the viewer.
+  assert.equal(corePermissions('viewer').hse, false);
+  assert.equal(corePermissions('viewer').certifications, false);
+  const denied = ['hse', 'certifications'];
+  const grants = { quality: true, documents: true, logistics: true, workforce_presence: true, registry: true };
+  const links = html => [...html.matchAll(/href="#([^"]+)"/g)].map(match => match[1]);
+  const hubs = role => navHubs(grants, role);
+  // Desktop: the hub bar and the sub-strip of the active hub. Mobile: the bottom bar and the «Altro» sheet.
+  const desktop = role => {
+    const list = hubs(role), active = list.find(hub => hub.id === 'assurance');
+    return renderHubBar({ hubs: list, activeId: active.id, t: t('it') })
+      + renderSubStrip({ hub: active, view: 'quality', icon, t: t('it') });
+  };
+  const mobile = role => renderMobileNav({ modules: grants, view: 'today', icon, t: t('it'), role })
+    + renderMoreMenu({ modules: grants, icon, t: t('it'), role });
+  const owner = hubs();
+  const assurance = owner.find(hub => hub.id === 'assurance').items;
+  assert.ok(assurance.includes('hse') && assurance.includes('certifications'), 'the model keeps both views');
+  // A viewer member keeps every other link, in the same order, and loses only the two denied views.
+  assert.deepEqual(hubs('viewer'), owner
+    .map(hub => ({ ...hub, items: hub.items.filter(item => !denied.includes(item)) }))
+    .filter(hub => hub.items.length));
+  for (const html of [desktop('viewer'), mobile('viewer')]) for (const key of denied) assert.ok(!links(html).includes(key), key);
+  assert.deepEqual(links(desktop('viewer')), links(desktop()).filter(key => !denied.includes(key)));
+  assert.deepEqual(links(mobile('viewer')), links(mobile()).filter(key => !denied.includes(key)));
+  // A denied view reached by deep link activates no hub for the viewer.
+  assert.equal(hubs('viewer').find(hub => hub.items.includes('hse')), undefined);
+  assert.equal(hubs('viewer').find(hub => hub.items.includes('certifications')), undefined);
+  // The other roles, and the role-less model used by the owner matrix, are untouched.
+  for (const role of ['owner', 'editor', 'verifier', 'demo_user', null, undefined]) {
+    assert.deepEqual(hubs(role), owner);
+    assert.deepEqual(links(desktop(role)), links(desktop()));
+    assert.deepEqual(links(mobile(role)), links(mobile()));
+  }
+  assert.deepEqual(roleVisibleViews(['hse', 'certifications', 'tasks'], 'viewer'), ['tasks']);
+  assert.deepEqual(roleVisibleViews(['hse', 'certifications', 'tasks'], 'owner'), ['hse', 'certifications', 'tasks']);
+});
+
+test('F-20: a deep link to #hse or #certifications shows the permission page and requests no data', () => {
+  const renderer = source.slice(source.indexOf('function renderCore()'), source.indexOf('// Sorting and per-column'));
+  const run = ({ view, role, offline = false }) => {
+    const calls = [], main = { html: '', insertAdjacentHTML(position, html) { this.html += html; }, setAttribute() {} };
+    const context = createContext({
+      messages, language: 'it', view, siteId: 'site-1', session: { user: { id: 'user-1' } },
+      offline, navigator: { onLine: !offline }, columnFiltersOn: false, coreFilters: {}, hseView: 'register',
+      hseAssetDetail: { id: '', expanded: new Set() },
+      $: selector => selector === '#main' ? main : null,
+      heading: () => '<h1>View</h1>', button: () => '',
+      empty: (title, subtitle) => `<p class="empty">${messages.it[title]}${messages.it[subtitle]}</p>`,
+      t: key => messages.it[key], esc: value => String(value ?? ''),
+      moduleVisible: () => true, renderHseViewToggle: () => '<div class="view-toggle"></div>',
+      moduleResources: { certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'] },
+      coreResource: name => { calls.push(name); return { pending: true, name }; },
+      role: () => role, permissions: () => corePermissions(role),
+    });
+    runInContext(renderer, context);
+    runInContext('renderCore()', context);
+    return { calls, html: main.html };
+  };
+  const hints = { hse: messages.it.hseRestricted, certifications: messages.it.moduleUnavailableHint };
+  // The denial does not depend on connectivity and never reaches the loaders.
+  for (const view of ['hse', 'certifications']) for (const offline of [false, true]) {
+    const denied = run({ view, role: 'viewer', offline });
+    assert.deepEqual(denied.calls, [], `${view} (offline=${offline}) requests no data`);
+    assert.match(denied.html, /<p class="empty">/);
+    assert.ok(denied.html.includes(messages.it.forbidden), `${view} shows the permission page`);
+    assert.ok(denied.html.includes(hints[view]), `${view} keeps an existing hint`);
+    assert.doesNotMatch(denied.html, /view-toggle/);
+    assert.ok(!denied.html.includes(messages.it.coreOnlineOnly), `${view} is denied, not "online only"`);
+  }
+  // The roles that can read keep the existing behaviour: the data is requested.
+  for (const role of ['owner', 'editor', 'verifier', 'demo_user']) {
+    assert.deepEqual(run({ view: 'hse', role }).calls, ['hse']);
+    assert.deepEqual(run({ view: 'certifications', role }).calls, ['certifications', 'employees', 'certificationsExpiring']);
+  }
+});
+
+// ---------------------------------------------------------------------------
 // renderChrome wiring (source level): hub bar, sub-strip, bottom bar, D4
 // ---------------------------------------------------------------------------
 
 test('renderChrome routes the shell between the hub bar, the sub-strip and the six-slot bottom bar', () => {
-  assert.match(source, /const nav = \$\('#navigation'\);\s*\n\s*const subnav = \$\('#hub-subnav'\);\s*\n\s*const hubs = navHubs\(currentModules\(\)\);\s*\n\s*const activeHub = hubs\.find\(hub => hub\.items\.includes\(view\)\) \?\? null;/);
+  assert.match(source, /const nav = \$\('#navigation'\);\s*\n\s*const subnav = \$\('#hub-subnav'\);\s*\n\s*const hubs = navHubs\(currentModules\(\), role\(\)\);\s*\n\s*const activeHub = hubs\.find\(hub => hub\.items\.includes\(view\)\) \?\? null;/);
   assert.match(source, /const compact = window\.matchMedia\('\(width < 640px\)'\)\.matches;/);
-  assert.match(source, /if \(compact\) \{\s*\n\s*nav\.innerHTML = renderMobileNav\(\{ modules: currentModules\(\), view, icon, t \}\);\s*\n\s*subnav\.innerHTML = '';/);
+  assert.match(source, /if \(compact\) \{\s*\n\s*nav\.innerHTML = renderMobileNav\(\{ modules: currentModules\(\), view, icon, t, role: role\(\) \}\);\s*\n\s*subnav\.innerHTML = '';/);
   assert.match(source, /nav\.innerHTML = renderHubBar\(\{ hubs, activeId: activeHub\?\.id, t \}\);/);
   // The sub-strip only appears with two or more visible views of the active hub.
   assert.match(source, /subnav\.innerHTML = activeHub && activeHub\.items\.length >= 2 \? renderSubStrip\(\{ hub: activeHub, view, icon, t \}\) : '';/);
@@ -220,7 +303,7 @@ test('renderChrome routes the shell between the hub bar, the sub-strip and the s
 test('an empty hash navigates to #today and nav clicks cover hub bar, sub-strip and Altro', () => {
   assert.match(source, /view = initialView\(\{ width: window\.innerWidth, hash: next \? `#\$\{next\}` : '#today' \}\);/);
   assert.match(source, /const navAnchor = event\.target\.closest\?\.\('#navigation a, #hub-subnav a, \.more-nav a'\);/);
-  assert.match(source, /'more-nav': \(\) => \{\s*\n\s*showModal\(t\('more'\), `<nav class="more-nav" aria-label="\$\{t\('more'\)\}">\$\{renderMoreMenu\(\{ modules: currentModules\(\), icon, t \}\)\}<\/nav>`\);/);
+  assert.match(source, /'more-nav': \(\) => \{\s*\n\s*showModal\(t\('more'\), `<nav class="more-nav" aria-label="\$\{t\('more'\)\}">\$\{renderMoreMenu\(\{ modules: currentModules\(\), icon, t, role: role\(\) \}\)\}<\/nav>`\);/);
 });
 
 test('D4: sites and reporting stay out of the hubs and enter from the overview and the settings', () => {
