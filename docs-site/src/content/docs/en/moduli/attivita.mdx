@@ -8,7 +8,7 @@ import flusso from '../../../../assets/flusso-stati-attivita.svg';
 import board from '../../../../assets/board-elenco-en.svg';
 import Shot from '../../../../components/Shot.astro';
 
-The **task** is the unit of work on site. Every task belongs to a site, has a distinct **executor** and **reviewer**, and only moves through allowed transitions. The golden rule: **whoever executes cannot review their own work**.
+The **task** is the unit of work on site. Every task belongs to a site, has a distinct **executor** and **verifier**, and only moves through allowed transitions. The golden rule: **whoever executes cannot review their own work**.
 
 ## Create a task
 
@@ -16,7 +16,7 @@ What it is for: putting work on site with someone who executes it and someone wh
 
 1. Open **Tasks** and press **New task**.
 2. Fill in title, area and company.
-3. Choose **executor** and **reviewer** from the site member lists; for someone without an account, such as a subcontractor, choose **Another person…** and type the name. They must still be two different people.
+3. Choose **executor** and **verifier** from the site member lists; for someone without an account, such as a subcontractor, choose **Another person…** and type the name. They must still be two different people.
 4. Choose the **type** — **Ordinary** or **Corrective** — the **priority** and, if needed, the **due date**.
 5. If the site has a **Project structure** (WBS), choose which node to link the task to; the default is **WBS not linked**, and you can link it later from the card.
 6. Press **Save**: the task starts in status `todo` and appears in the **To do** column.
@@ -27,18 +27,18 @@ What it is for: putting work on site with someone who executes it and someone wh
 | Area | No | At most 100 characters |
 | Company | No | At most 100 characters |
 | Executor | Yes | A site member chosen from the list, or a free name |
-| Reviewer | Yes | The person who checks and closes the work; owners and the reviewer role only |
+| Verifier | Yes | The person who checks and closes the work; owners and the verifier role only |
 | Type | No | **Ordinary** (default) or **Corrective** |
 | Priority | Yes | `normal`, `high`, `urgent` |
 | Due date | No | Date, pre-filled with today |
 | Project structure | No | A WBS node of the site; when left empty the card shows **WBS not linked** |
 
-**The executor and the reviewer must be two different people**: the application rejects the assignment if they coincide.
+**The executor and the verifier must be two different people**: the application rejects the assignment if they coincide.
 
-**Choosing a member links the task to their account.** The name is still written on the task as a reference, but the chosen person can review it. With **Another person…** the task carries only a name: it is not linked to an account and reviews stay with owners. The reviewer list shows owners and the reviewer role only, and the person already chosen as executor appears disabled.
+**Choosing a member links the task to their account.** The name is still written on the task as a reference, but the chosen person can review it. With **Another person…** the task carries only a name: it is not linked to an account and reviews stay with owners. The verifier list shows owners and the verifier role only, and the person already chosen as executor appears disabled.
 
 :::caution[If the task is not created]
-- **Executor and reviewer are the same person:** choose two different people; the rule applies to owners too.
+- **Executor and verifier are the same person:** choose two different people; the rule applies to owners too.
 - **Member list unavailable:** the form says so above the buttons. You can still choose **Another person…** and enter a free name.
 - **Required fields empty:** the form shows the error above the buttons and moves focus to the first field to fix.
 - **Task created but not visible:** check the board filters and the selected site.
@@ -46,9 +46,9 @@ What it is for: putting work on site with someone who executes it and someone wh
 
 ## Link assignments to the registry
 
-Open the detail of a saved, synced task while online and go to **Registry assignments**. The site owner activates the workflow. Owners and editors can approve and apply decisions. Reviewers and viewers with access to both **Tasks** and the **Registry** can read the snapshots.
+Open the detail of a saved, synced task while online and go to **Registry assignments**. The site owner activates the workflow. Owners and editors can approve and apply decisions. Verifiers and viewers with access to both **Tasks** and the **Registry** can read the snapshots.
 
-1. Choose **Executor**, **Reviewer** or **Executing company**. The preview shows the original value and matching records from the site.
+1. Choose **Executor**, **Verifier** or **Executing company**. The preview shows the original value and matching records from the site.
 2. Select the specific record and enter a reason. Choose a person with a current operational role, a crew for the executor only, or a company for the company field. If the identity is uncertain, including when people share a name, choose **Leave unresolved**.
 3. Choose **Approve decision**, check the record and role, then choose **Apply batch**. The history retains the recorded name, role, original value and link date.
 
@@ -101,7 +101,7 @@ What it is for: recording the status change with the person, the time and the no
 | `to_verify` | `closed` | **Verify** | An attachment and a verification note, or a waiver with a reason |
 | `to_verify` | `in_progress` | **Reject** | A required note explaining what to redo |
 | `to_verify` | `blocked` | **Move to Blocked** | A reason |
-| `closed` | `in_progress` | **Move to In progress** | A reason; only the designated reviewer or an owner |
+| `closed` | `in_progress` | **Move to In progress** | A reason; only the designated verifier or an owner |
 | `blocked` | Status before the block | **Resume** | Takes effect immediately if the previous status is available |
 
 :::caution[If the move is not available]
@@ -137,11 +137,11 @@ You can change the link later by reopening the same dialog. When the site has no
 Closing requires two distinct acts:
 
 1. the **executor** reports completion with an execution note;
-2. the **reviewer** chooses **Verify** and confirms closure. The form requires a task attachment and a verification note, or a waiver reason of at least 15 characters.
+2. the **verifier** chooses **Verify** and confirms closure. The form requires a task attachment and a verification note, or a waiver reason of at least 15 characters.
 
 If the work needs another pass, choose **Reject**, explain what must be redone in the required **Note**, and confirm with **Reject**. The task returns to **In progress** and the note appears in **History**. If saving fails, the dialog shows the error and keeps your note.
 
-The reviewer linked to the task and site owners can **Verify** or **Reject** when the task has a recorded submitter other than themselves. If the reviewer was entered as a name only, these actions are reserved for owners.
+The verifier linked to the task and site owners can **Verify** or **Reject** when the task has a recorded submitter other than themselves. If the verifier was entered as a name only, these actions are reserved for owners.
 
 ## Attachments
 
@@ -184,7 +184,7 @@ What it is for: closing or reopening ordinary tasks that go through a review, wi
 
 The view shows **ordinary** tasks only: corrective ones stay on the board and in the list. The order puts open tasks first and closed ones after; within each group, tasks with a due date come first, from the nearest, then those without a due date, then by title.
 
-Closing is reserved to the assigned reviewer or an owner, and reopening requires a reason. The button stays disabled when the status does not allow the transition — for example a **To do** or **In progress** task cannot be closed with one click, it must be submitted for review first — and while a change on the same task is still queued or has failed. The `viewer` role sees a dash instead of the button.
+Closing is reserved to the assigned verifier or an owner, and reopening requires a reason. The button stays disabled when the status does not allow the transition — for example a **To do** or **In progress** task cannot be closed with one click, it must be submitted for review first — and while a change on the same task is still queued or has failed. The `viewer` role sees a dash instead of the button.
 
 On a phone, below 800 px wide, the table becomes one **card per task**: every field has its own label beside it and the **Close** or **Reopen** command fills the last row, at least 44 px tall. The data and the rules do not change, only the shape. See [Mobile quick guide](../../guida/mobile/#cards-instead-of-tables).
 
