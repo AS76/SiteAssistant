@@ -4,7 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
 import { messages } from '../app/i18n.mjs';
-import { createApi, weeklyCommitmentFromApi, weeklyCommitmentPayload, weeklyPpcFromApi } from '../app/api.mjs';
+import {
+  createApi, weeklyCommitmentFromApi, weeklyCommitmentPayload, weeklyConstraintFromApi,
+  weeklyConstraintPayload, weeklyPpcFromApi,
+} from '../app/api.mjs';
 import { initialView, navHubs, visibleModules } from '../app/domain.mjs';
 import { NAV_ITEMS, navLabel } from '../app/navigation.mjs';
 import {
@@ -12,14 +15,18 @@ import {
   WEEKLY_STATUSES, WEEKLY_REASON_CODES, WEEKLY_CONFIRMATION_FORMS,
   WEEKLY_PROPOSE_ROLES, WEEKLY_PUBLISH_ROLES, WEEKLY_VERIFY_ROLES,
   WEEKLY_TRANSCRIBE_ROLES, WEEKLY_ACTIONS, WEEKLY_NOTE_REQUIRED_REASONS,
+  WEEKLY_CONSTRAINT_KINDS, WEEKLY_CONSTRAINT_REFS, WEEKLY_CONSTRAINT_REF_KINDS,
   weekStart, addDays, weeksBetween,
-  normalizeCommitment, normalizeCommitmentEvent, normalizeWeekPpc,
+  normalizeCommitment, normalizeCommitmentEvent, normalizeCommitmentConstraint, normalizeWeekPpc,
   weeklyStatusKey, weeklyReasonKey, weeklyFormKey, weeklyEventKey, weeklyPpcStatusKey,
+  weeklyConstraintKindKey,
   weeklyActions, weeklyCanPropose, weeklyCanPublish, weeklyCanVerify, weeklyInstantIso,
-  weeklyInstantLabel,
+  weeklyInstantLabel, weeklyDayLabel,
   weeklyPpcMarkup, weeklyWeekNavMarkup, weeklyLookaheadMarkup, weeklyListMarkup,
   weeklyDetailMarkup, weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
-  weeklyErrorMessage, weeklyMessageKeys,
+  weeklyConstraintCountMarkup, weeklyConstraintsMarkup, weeklyConstraintFormMarkup,
+  weeklyConstraintFieldState, weeklyConstraintInput,
+  weeklyErrorMessage, weeklyConstraintErrorMessage, weeklyMessageKeys,
 } from '../app/weekly-commitments-ui.mjs';
 
 const moduleSource = await readFile(new URL('../app/weekly-commitments-ui.mjs', import.meta.url), 'utf8');
@@ -45,7 +52,39 @@ const commitment = (extra = {}) => ({
   task_title: 'Synthetic task', task_status: 'todo', task_company: 'Synthetic company',
   ...extra,
 });
+// Rows of weekly_commitment_constraints as the wire sends them (snake_case).
+const constraint = (extra = {}) => ({
+  id: 'constraint-1', commitment_id: 'commitment-1', kind: 'access', ref_kind: null, ref_id: null,
+  label: 'Permit for the night shift', ref_label: null, display_label: 'Permit for the night shift',
+  note: null, created_by: 'user-1', created_at: '2026-01-05T08:00:00.000Z', frozen: false,
+  ...extra,
+});
 const LOOKAHEAD_PAST_WEEKS = Number(/const LOOKAHEAD_PAST_WEEKS = (\d+);/.exec(appSource)?.[1]);
+// The text a reader sees: the tags go away with their attributes.
+const visibleText = markup => markup.replace(/<[^>]*>/g, ' ');
+
+// A form as the shell reads it: named controls, the reference options and the
+// dataset the submission path uses.
+function fakeForm(values = {}, dataset = {}) {
+  const control = (name, extra = {}) => ({ name, value: values[name] ?? '', ...extra });
+  const refKind = {
+    ...control('ref_kind'),
+    options: ['', ...WEEKLY_CONSTRAINT_REF_KINDS].map(value => ({ value, disabled: false })),
+  };
+  const refFields = [{ hidden: true }, { hidden: true }];
+  return {
+    dataset: { ...dataset },
+    elements: {
+      kind: control('kind'), ref_kind: refKind, ref_id: control('ref_id', { required: false }),
+      label: control('label', { required: false }), note: control('note'),
+    },
+    querySelectorAll: selector => (selector === '[data-constraint-ref]' ? refFields : []),
+    refFields,
+  };
+}
+class FakeFormData {
+  constructor(form) { return Object.entries(form.elements).map(([name, control]) => [name, control.value]); }
+}
 
 // Runs the real lookahead block extracted from app.mjs with stubbed shell
 // globals so the async cache and week-selection behaviour can be exercised.
@@ -63,6 +102,7 @@ function lookaheadUi({
     '#lookahead-current': { innerHTML: '', insertAdjacentHTML(_where, html) { this.innerHTML += html; } },
   };
   const modalCalls = [];
+  const toasts = [];
   const context = {
     view: 'lookahead',
     session: { user: { id: 'user-1' } },
@@ -85,6 +125,7 @@ function lookaheadUi({
       listAssignable: assignable, listTasks: tasks,
       createCommitment: async () => null, takeCommitment: async () => null,
       closeCommitment: async () => null, publishWeek: async () => null,
+      addCommitmentConstraint: async () => null, removeCommitmentConstraint: async () => null,
     },
     weeklyCache: new Map(),
     weeklyLoading: new Map(),
@@ -106,13 +147,14 @@ function lookaheadUi({
     weeklyStatusKey, weeklyReasonKey, weeklyFormKey,
     weeklyCanPropose, weeklyCanPublish, weeklyCanVerify, weeklyActions, weeklyInstantIso,
     weeklyCreateFormMarkup, weeklyTakeFormMarkup, weeklyOutcomeFormMarkup,
-    toast() {},
+    weeklyConstraintFieldState, weeklyConstraintInput, weeklyConstraintErrorMessage,
+    toast(message) { toasts.push(message); },
     showModal(title, content) {
       context.modalVersion = (context.modalVersion || 0) + 1;
       modalCalls.push({ title, content });
     },
     closeModal() {}, modalVersion: 0,
-    FormData: globalThis.FormData,
+    FormData: FakeFormData,
     render() {},
   };
   const block = appSource.slice(appSource.indexOf('function lookaheadViewContext('),
@@ -121,16 +163,16 @@ function lookaheadUi({
     this.__lookahead = { renderLookahead, invalidateLookahead, lookaheadSelectedWeek,
       lookaheadOffsetBounds, lookaheadFutureWeeks, loadLookaheadWeekData, loadLookaheadDetail,
       loadLookaheadMembers, weeklyIdempotencyKey, showLookaheadCreate, openLookaheadAction,
-      publishLookaheadWeek, submitWeeklyForm };
+      publishLookaheadWeek, submitWeeklyForm, syncWeeklyConstraintFields, removeLookaheadConstraint };
   `, context);
   Object.assign(context, context.__lookahead);
   context.render = () => context.renderLookahead();
   // The real command handlers are extracted from the shell so their resets can
   // be exercised against the lookahead state.
   const commandLines = appSource.split('\n')
-    .filter(line => /^\s+'lookahead-(reload|back|week-prev|week-next|open|new|publish|action-[a-z]+)':/.test(line));
+    .filter(line => /^\s+'lookahead-(reload|back|week-prev|week-next|open|new|publish|action-[a-z]+|constraint-remove)':/.test(line));
   runInNewContext(`this.__commands = {\n${commandLines.join('\n')}\n};`, context);
-  return { context, nodes, modalCalls };
+  return { context, nodes, modalCalls, toasts };
 }
 
 test('weekly message keys exist in both languages and IT/EN parity holds', () => {
@@ -254,6 +296,42 @@ test('the PPC normalizer accepts camelCase from the real api client and snake_ca
   assert.equal(camel.published_at, '2026-01-06T08:00:00.000Z');
 });
 
+test('constraint rows normalize from the wire and from the client', () => {
+  assert.deepEqual([...WEEKLY_CONSTRAINT_KINDS], ['material', 'access', 'hold', 'resource']);
+  assert.deepEqual(WEEKLY_CONSTRAINT_REFS.material, ['purchase_order_item']);
+  assert.deepEqual(WEEKLY_CONSTRAINT_REFS.hold, ['itp_point']);
+  assert.deepEqual(WEEKLY_CONSTRAINT_REFS.resource, ['asset', 'team', 'company']);
+  assert.deepEqual(WEEKLY_CONSTRAINT_REFS.access, []);
+  assert.deepEqual([...WEEKLY_CONSTRAINT_REF_KINDS],
+    ['purchase_order_item', 'itp_point', 'asset', 'team', 'company']);
+  assert.equal(weeklyConstraintKindKey('hold'), 'weeklyConstraintKind_hold');
+  assert.equal(weeklyConstraintKindKey('wbs'), 'weeklyConstraintKindUnknown');
+
+  const fromWire = normalizeCommitmentConstraint(constraint({
+    id: 'constraint-9', kind: 'material', ref_kind: 'purchase_order_item', ref_id: 'po-item-1',
+    label: null, ref_label: 'PO-001 · MAT-1 · Synthetic cable', display_label: 'PO-001 · MAT-1 · Synthetic cable',
+    note: 'Delivery before the front opens', frozen: true,
+  }));
+  assert.equal(fromWire.commitmentId, 'commitment-1');
+  assert.equal(fromWire.refKind, 'purchase_order_item');
+  assert.equal(fromWire.refLabel, 'PO-001 · MAT-1 · Synthetic cable');
+  assert.equal(fromWire.displayLabel, 'PO-001 · MAT-1 · Synthetic cable');
+  assert.equal(fromWire.createdBy, 'user-1');
+  assert.equal(fromWire.frozen, true);
+  const fromClient = normalizeCommitmentConstraint({
+    id: 'constraint-9', commitmentId: 'commitment-1', kind: 'access', refKind: null, refId: null,
+    label: 'Night permit', refLabel: null, displayLabel: 'Night permit', note: null, frozen: false,
+  });
+  assert.equal(fromClient.displayLabel, 'Night permit');
+  assert.equal(fromClient.refKind, null);
+  assert.equal(fromClient.frozen, false);
+  // Only an explicit true is frozen, and a row without constraints has none.
+  assert.equal(normalizeCommitmentConstraint({ id: 'x', frozen: 'true' }).frozen, false);
+  assert.equal(normalizeCommitmentConstraint(null), null);
+  assert.deepEqual(normalizeCommitment(commitment()).constraints, []);
+  assert.equal(normalizeCommitment(commitment({ constraints: [constraint(), null] })).constraints.length, 1);
+});
+
 test('status, reason, form, event and PPC keys map to the message catalogue', () => {
   assert.equal(weeklyStatusKey('proposto'), 'weeklyStatusProposto');
   assert.equal(weeklyStatusKey('annullato'), 'weeklyStatusAnnullato');
@@ -337,6 +415,42 @@ test('the commitment list is read-only, escaped and links to the detail', () => 
   assert.match(rows, /data-id="commitment-2"/);
 });
 
+test('the card counts the constraints per kind without touching the order of the rows', () => {
+  const rows = weeklyListMarkup([
+    commitment({
+      id: 'commitment-1', constraints: [
+        constraint({ id: 'c-1', kind: 'material' }),
+        constraint({ id: 'c-2', kind: 'access' }),
+        constraint({ id: 'c-3', kind: 'hold' }),
+        constraint({ id: 'c-4', kind: 'resource' }),
+        constraint({ id: 'c-5', kind: 'resource' }),
+      ],
+    }),
+    commitment({ id: 'commitment-2', constraints: [] }),
+    commitment({ id: 'commitment-3' }),
+  ], context());
+  const row = id => rows.slice(rows.indexOf(`data-id="${id}"`), rows.indexOf('</li>', rows.indexOf(`data-id="${id}"`)));
+  const first = row('commitment-1');
+  // Known kinds in a stable order, with the glyph of the hold point next to its word.
+  assert.match(first, /class="badge weekly-constraint-count weekly-constraint-count-material" data-constraint-kind="material" data-constraint-count="1">weeklyConstraintKind_material · 1</);
+  assert.match(first, /class="badge weekly-constraint-count weekly-constraint-count-access" data-constraint-kind="access" data-constraint-count="1">weeklyConstraintKind_access · 1</);
+  assert.match(first, /class="badge weekly-constraint-count weekly-constraint-count-hold" data-constraint-kind="hold" data-constraint-count="1"><span class="badge-glyph" aria-hidden="true">◆<\/span> weeklyConstraintKind_hold · 1</);
+  assert.match(first, /class="badge weekly-constraint-count weekly-constraint-count-resource" data-constraint-kind="resource" data-constraint-count="2">weeklyConstraintKind_resource · 2</);
+  assert.equal(first.match(/weekly-constraint-count-/g).length, 4);
+  assert.ok(first.indexOf('count-material') < first.indexOf('count-access'));
+  assert.ok(first.indexOf('count-access') < first.indexOf('count-hold'));
+  assert.ok(first.indexOf('count-hold') < first.indexOf('count-resource'));
+  // A row without constraints, or with a list that is not one, shows no counter.
+  assert.doesNotMatch(row('commitment-2'), /weekly-constraint/);
+  assert.doesNotMatch(row('commitment-3'), /weekly-constraint/);
+  // The rows keep their order and the PPC panel knows nothing of constraints.
+  assert.ok(rows.indexOf('data-id="commitment-1"') < rows.indexOf('data-id="commitment-2"'));
+  assert.ok(rows.indexOf('data-id="commitment-2"') < rows.indexOf('data-id="commitment-3"'));
+  assert.doesNotMatch(weeklyPpcMarkup({ status: 'consolidated', published: true, applicable: true, consolidated: true,
+    numerator: 2, denominator: 2, percentage: 100 }, context()), /constraint/i);
+  assert.equal(weeklyConstraintCountMarkup(commitment(), context()), '');
+});
+
 test('the detail renders fields, deadline and the event timeline in order', () => {
   const detail = weeklyDetailMarkup(commitment({
     events: [
@@ -347,7 +461,10 @@ test('the detail renders fields, deadline and the event timeline in order', () =
     ],
   }), context());
   assert.match(detail, /Observable criterion met/);
-  assert.match(detail, /2026-01-09T05:00:00\.000Z/);
+  // The deadline keeps its ISO instant in the attribute and is readable in the
+  // text: the raw value is never what the reader sees.
+  assert.match(detail, /<time class="weekly-detail-deadline" datetime="2026-01-09T05:00:00\.000Z">/);
+  assert.doesNotMatch(visibleText(detail), /2026-01-09T05:00:00\.000Z/);
   assert.match(detail, /weeklyDetail|weekly-detail/);
   const first = detail.indexOf('weeklyEventProposed');
   const second = detail.indexOf('weeklyEventTaken');
@@ -358,6 +475,112 @@ test('the detail renders fields, deadline and the event timeline in order', () =
   assert.doesNotMatch(detail, /<b>markup<\/b>/);
   const noEvents = weeklyDetailMarkup(commitment({ events: [] }), context());
   assert.match(noEvents, /weeklyNoEvents/);
+});
+
+test('deadlines, events and promised days are readable and never a raw ISO value', () => {
+  // The instant is rendered in the calendar of the site; the ISO value stays
+  // in the attribute of the element, for the technical read.
+  const ctx = context({ timeZone: 'UTC' });
+  const row = commitment({
+    events: [{ id: 'e1', action: 'proposed', to_status: 'proposto', at: '2026-01-05T08:00:00.000Z' }],
+  });
+  const list = weeklyListMarkup([row], ctx);
+  assert.match(list, /<time class="weekly-row-day" datetime="2026-01-08">08 gen 2026<\/time>/);
+  assert.match(list, /<time class="weekly-row-deadline" datetime="2026-01-09T05:00:00\.000Z">09 gen 2026, 05:00<\/time>/);
+  assert.doesNotMatch(visibleText(list), /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+  const detail = weeklyDetailMarkup(row, ctx);
+  assert.match(detail, /<time class="weekly-detail-day" datetime="2026-01-08">08 gen 2026<\/time>/);
+  assert.match(detail, /<time class="weekly-detail-deadline" datetime="2026-01-09T05:00:00\.000Z">09 gen 2026, 05:00<\/time>/);
+  assert.match(detail, /<time datetime="2026-01-05T08:00:00\.000Z">05 gen 2026, 08:00<\/time>/);
+  assert.doesNotMatch(visibleText(detail), /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
+  // The zone of the site decides, like for the publication instant.
+  assert.match(weeklyListMarkup([row], context({ timeZone: 'Europe/Rome' })),
+    /datetime="2026-01-09T05:00:00\.000Z">09 gen 2026, 06:00<\/time>/);
+  // A promise without a day or a deadline has the em dash, not the raw value.
+  const empty = weeklyListMarkup([commitment({ promised_day: null, deadline_at: undefined })], ctx);
+  assert.match(empty, /<time class="weekly-row-day" datetime="">—<\/time>/);
+  assert.match(empty, /<time class="weekly-row-deadline" datetime="">—<\/time>/);
+
+  // The promised day is a calendar day: no time zone can move it.
+  assert.equal(weeklyDayLabel('2026-01-08', { language: 'it' }), '08 gen 2026');
+  assert.equal(weeklyDayLabel('2026-01-08', { language: 'en' }), '08 Jan 2026');
+  assert.equal(weeklyDayLabel('2026-12-31'), '31 dic 2026');
+  assert.equal(weeklyDayLabel(null), '—');
+  assert.equal(weeklyDayLabel(''), '—');
+  assert.equal(weeklyDayLabel('2026-02-31'), '—');
+  assert.equal(weeklyDayLabel('not-a-date'), '—');
+  assert.equal(weeklyDayLabel('2026-01-08T00:00:00.000Z'), '—');
+});
+
+test('the detail lists the constraints with name, kind, note and the frozen badge', () => {
+  const constraints = [
+    constraint({
+      id: 'c-material', kind: 'material', ref_kind: 'purchase_order_item', ref_id: 'po-item-1',
+      label: null, ref_label: 'PO-001 · MAT-1 · Synthetic cable',
+      display_label: 'PO-001 · MAT-1 · Synthetic cable', note: 'Delivery before the front opens',
+    }),
+    constraint({
+      id: 'c-hold', kind: 'hold', ref_kind: 'itp_point', ref_id: 'itp-1',
+      label: 'Hold on the <pour>', ref_label: 'ITP-001 · Synthetic hold', display_label: 'Hold on the <pour>',
+      note: null, frozen: true,
+    }),
+    // A member without the module of the record reads no name at all.
+    constraint({
+      id: 'c-resource', kind: 'resource', ref_kind: 'asset', ref_id: 'asset-1',
+      label: null, ref_label: null, display_label: null, note: 'Crane on site',
+    }),
+    constraint({ id: 'c-access', kind: 'access', label: 'Night permit', display_label: 'Night permit' }),
+  ];
+  const row = commitment({ constraints });
+  const owner = weeklyDetailMarkup(row, context({ role: 'owner', userId: 'user-1' }));
+  assert.match(owner, /<h4>weeklyConstraints<\/h4>/);
+  assert.match(owner, /<ul class="weekly-timeline weekly-constraint-list">/);
+  assert.match(owner, /data-constraint-id="c-material" data-constraint-kind="material" data-frozen="false"/);
+  assert.match(owner, /<strong>PO-001 · MAT-1 · Synthetic cable<\/strong>/);
+  assert.match(owner, /class="badge weekly-constraint-kind weekly-constraint-kind-material" data-constraint-kind="material">weeklyConstraintKind_material<\/span>/);
+  assert.match(owner, /<p class="weekly-event-note">Delivery before the front opens<\/p>/);
+  // A frozen constraint shows the badge and no removal; its label is escaped.
+  assert.match(owner, /data-constraint-id="c-hold" data-constraint-kind="hold" data-frozen="true"/);
+  assert.match(owner, /<strong>Hold on the &lt;pour&gt;<\/strong>/);
+  assert.doesNotMatch(owner, /<pour>/);
+  assert.match(owner, /class="badge weekly-constraint-kind weekly-constraint-kind-hold" data-constraint-kind="hold"><span class="badge-glyph" aria-hidden="true">◆<\/span> weeklyConstraintKind_hold<\/span>/);
+  assert.match(owner, /<span class="badge weekly-constraint-frozen">weeklyConstraintFrozen<\/span>/);
+  assert.match(owner, /weeklyConstraintFrozenHint/);
+  // A constraint without a readable name keeps the em dash.
+  assert.match(owner, /data-constraint-id="c-resource" data-constraint-kind="resource" data-frozen="false">\s*<div class="weekly-event-head">\s*<strong>—<\/strong>/);
+  // The removal exists only on a constraint that is not frozen, and names its commitment.
+  const removals = owner.match(/data-command="lookahead-constraint-remove"[^>]*>/g) ?? [];
+  assert.deepEqual(removals.map(button => /data-id="([^"]+)"/.exec(button)[1]).sort(),
+    ['c-access', 'c-material', 'c-resource']);
+  for (const button of removals) {
+    assert.match(button, /data-commitment="commitment-1"/);
+    assert.match(button, /aria-label="weeklyConstraintRemove: /);
+  }
+  assert.doesNotMatch(weeklyDetailMarkup(row, context({ role: 'owner', userId: 'user-1' })).match(/data-constraint-id="c-hold"[\s\S]*?<\/li>/)[0],
+    /lookahead-constraint-remove/);
+
+  // The editor proposes like the owner; the viewer only reads.
+  const editor = weeklyDetailMarkup(row, context({ role: 'editor', userId: 'user-2' }));
+  assert.equal((editor.match(/lookahead-constraint-remove/g) ?? []).length, 3);
+  assert.match(editor, /data-weekly-form="constraint"/);
+  const viewer = weeklyDetailMarkup(row, context({ role: 'viewer', userId: 'user-3' }));
+  assert.doesNotMatch(viewer, /lookahead-constraint-remove/);
+  assert.doesNotMatch(viewer, /data-weekly-form="constraint"/);
+  assert.match(viewer, /<strong>PO-001 · MAT-1 · Synthetic cable<\/strong>/);
+  assert.match(viewer, /weekly-constraint-frozen/);
+  // Offline proposes nothing: neither the removal nor the form.
+  const offline = weeklyDetailMarkup(row, context({ role: 'owner', userId: 'user-1', offline: true }));
+  assert.doesNotMatch(offline, /lookahead-constraint-remove/);
+  assert.doesNotMatch(offline, /data-weekly-form="constraint"/);
+
+  // Without constraints the section says so and still offers the form to whoever proposes.
+  const empty = weeklyDetailMarkup(commitment(), context({ role: 'owner', userId: 'user-1' }));
+  assert.match(empty, /weeklyConstraintsEmpty/);
+  assert.doesNotMatch(empty, /weekly-constraint-list/);
+  assert.doesNotMatch(empty, /weeklyConstraintFrozenHint/);
+  assert.match(empty, /data-weekly-form="constraint"/);
+  assert.equal(weeklyConstraintsMarkup(null, context()), '');
+  assert.equal(weeklyConstraintFormMarkup(null, context()), '');
 });
 
 test('the PPC panel shows the fraction, status, cancellations and additions', () => {
@@ -452,6 +675,48 @@ test('the error mapper translates wire codes including open outcomes', () => {
   assert.equal(weeklyErrorMessage({ status: 400 }, t), t('weeklyErrorValid'));
   assert.equal(weeklyErrorMessage({ status: 500, message: 'boom' }, t), t('apiError'));
   assert.equal(weeklyErrorMessage({ message: 'forbidden' }, t), t('forbidden'));
+});
+
+test('the error mapper names the planning horizon and the constraint codes', () => {
+  for (const code of ['COMMITMENT_OUTSIDE_HORIZON', 'CONSTRAINT_NOT_FOUND', 'CONSTRAINT_REF_NOT_FOUND',
+    'CONSTRAINT_LIMIT_REACHED', 'CONSTRAINT_DUPLICATE', 'CONSTRAINT_FROZEN']) {
+    const message = weeklyErrorMessage({ code, status: 422 }, t);
+    assert.notEqual(message, 'apiError', code);
+    assert.notEqual(message, code, code);
+  }
+  // A promised day outside the selected week is told as such by the create form.
+  assert.equal(weeklyErrorMessage({ code: 'COMMITMENT_OUTSIDE_HORIZON', status: 422 }, t),
+    t('weeklyErrorCommitmentOutsideHorizon'));
+});
+
+test('a constraint failure shows what the server said next to the translated cause', () => {
+  const refused = (status, code, message) => Object.assign(new Error(message), { status, code });
+  const detail = message => t('weeklyErrorServerDetail').replace('{message}', message);
+  const cases = [
+    [400, 'VALIDATION_ERROR', 'A hold constraint must name its itp_point.', 'weeklyErrorValid'],
+    [404, 'CONSTRAINT_REF_NOT_FOUND', 'The referenced record does not exist on this site.', 'weeklyErrorConstraintRefNotFound'],
+    [409, 'CONSTRAINT_LIMIT_REACHED', 'A commitment takes at most 10 constraints.', 'weeklyErrorConstraintLimitReached'],
+    [409, 'CONSTRAINT_DUPLICATE', 'This constraint is already recorded.', 'weeklyErrorConstraintDuplicate'],
+    [409, 'CONSTRAINT_FROZEN', 'A constraint frozen by a published week cannot be removed.', 'weeklyErrorConstraintFrozen'],
+    [404, 'CONSTRAINT_NOT_FOUND', 'Constraint not found.', 'weeklyErrorConstraintNotFound'],
+  ];
+  for (const [status, code, message, key] of cases) {
+    assert.equal(weeklyConstraintErrorMessage(refused(status, code, message), t),
+      `${t(key)} ${detail(message)}`, code);
+    assert.match(weeklyConstraintErrorMessage(refused(status, code, message), t), new RegExp(message.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+  // A failure raised in the shell carries a message key, never server prose.
+  assert.equal(weeklyConstraintErrorMessage(new Error('forbidden'), t), t('forbidden'));
+  assert.equal(weeklyConstraintErrorMessage(new Error('invalidData'), t), t('invalidData'));
+  assert.equal(weeklyConstraintErrorMessage(new Error('coreOnlineOnly'), t), t('coreOnlineOnly'));
+  assert.equal(weeklyConstraintErrorMessage(Object.assign(new Error('apiUnavailable'), { code: 'NETWORK_ERROR' }), t),
+    t('apiUnavailable'));
+  // A server answer without a message, or with an unreadable body, stays generic.
+  assert.equal(weeklyConstraintErrorMessage({ status: 500, code: 'API_ERROR' }, t), t('apiError'));
+  assert.equal(weeklyConstraintErrorMessage(Object.assign(new Error('apiError'), { status: 502, code: 'INVALID_RESPONSE' }), t),
+    t('apiError'));
+  assert.equal(weeklyConstraintErrorMessage({ status: 403, code: 'FORBIDDEN', message: 'inadequate role' }, t),
+    `${t('weeklyErrorForbidden')} ${detail('inadequate role')}`);
 });
 
 test('the api client sends the documented read paths and maps the wire rows', async () => {
@@ -723,8 +988,8 @@ test('the detail has a back action and the selection resets on site or session c
   const { context, nodes } = ui;
   assert.deepEqual(Object.keys(context.__commands).sort(),
     ['lookahead-action-annullato', 'lookahead-action-mancato', 'lookahead-action-mantenuto',
-      'lookahead-action-take', 'lookahead-back', 'lookahead-new', 'lookahead-open',
-      'lookahead-publish', 'lookahead-reload', 'lookahead-week-next', 'lookahead-week-prev']);
+      'lookahead-action-take', 'lookahead-back', 'lookahead-constraint-remove', 'lookahead-new',
+      'lookahead-open', 'lookahead-publish', 'lookahead-reload', 'lookahead-week-next', 'lookahead-week-prev']);
 
   // Open the detail through the real command handler.
   context.id = 'commitment-1';
@@ -953,6 +1218,79 @@ test('missed and cancelled outcomes use the catalogue and the note hint', () => 
   assert.match(weeklyOutcomeFormMarkup(row, { ...ctx, outcome: 'annullato' }), /data-outcome="annullato"/);
 });
 
+test('the constraint form exposes the documented fields and builds the request of the chosen kind', () => {
+  const form = weeklyConstraintFormMarkup(commitment(), context({ role: 'editor', userId: 'user-1' }));
+  assert.match(form, /<form id="weekly-constraint-form" class="weekly-form weekly-constraint-form" data-weekly-form="constraint"\s+data-commitment="commitment-1">/);
+  assert.match(form, /<div class="form-error" role="alert"/);
+  assert.match(form, /<select id="weekly-constraint-kind" name="kind" required>/);
+  assert.match(form, /<option value="">weeklyConstraintChooseKind<\/option>/);
+  for (const kind of WEEKLY_CONSTRAINT_KINDS) {
+    assert.match(form, new RegExp(`value="${kind}">weeklyConstraintKind_${kind}</option>`));
+  }
+  // The reference fields ship hidden: the shell shows them once a kind is chosen.
+  assert.match(form, /<label data-constraint-ref hidden class="field" for="weekly-constraint-ref-kind">/);
+  assert.match(form, /<select id="weekly-constraint-ref-kind" name="ref_kind">/);
+  assert.match(form, /<label data-constraint-ref hidden class="field" for="weekly-constraint-ref-id">/);
+  assert.match(form, /<input id="weekly-constraint-ref-id" name="ref_id" type="text" maxlength="64"/);
+  assert.match(form, /<option value="">weeklyConstraintRefNone<\/option>/);
+  for (const ref of WEEKLY_CONSTRAINT_REF_KINDS) {
+    assert.match(form, new RegExp(`value="${ref}">weeklyConstraintRef_${ref}</option>`));
+  }
+  assert.match(form, /<input id="weekly-constraint-label" name="label" type="text" maxlength="300"/);
+  assert.match(form, /<textarea id="weekly-constraint-note" name="note" rows="3" maxlength="2000">/);
+  assert.match(form, /weeklyConstraintRefIdHint/);
+  assert.match(form, /weeklyConstraintLabelHint/);
+  assert.match(form, /weeklyConstraintFormHint/);
+  assert.match(form, /<button type="submit" class="primary">weeklyConstraintNew<\/button>/);
+  // It lives in the detail, not in a dialog: there is nothing to cancel.
+  assert.doesNotMatch(form, /close-modal/);
+  assert.equal(form.match(/data-constraint-ref/g).length, 2);
+
+  // What each kind shows and requires.
+  assert.deepEqual(weeklyConstraintFieldState('material', ''), {
+    showsRef: true, refKinds: ['purchase_order_item'], refKind: 'purchase_order_item',
+    refIdRequired: true, labelRequired: false,
+  });
+  assert.deepEqual(weeklyConstraintFieldState('hold', 'asset'), {
+    showsRef: true, refKinds: ['itp_point'], refKind: 'itp_point',
+    refIdRequired: true, labelRequired: false,
+  });
+  assert.deepEqual(weeklyConstraintFieldState('resource', 'team'), {
+    showsRef: true, refKinds: ['asset', 'team', 'company'], refKind: 'team',
+    refIdRequired: true, labelRequired: false,
+  });
+  assert.deepEqual(weeklyConstraintFieldState('resource', 'itp_point'), {
+    showsRef: true, refKinds: ['asset', 'team', 'company'], refKind: '',
+    refIdRequired: false, labelRequired: false,
+  });
+  assert.deepEqual(weeklyConstraintFieldState('resource', ''), {
+    showsRef: true, refKinds: ['asset', 'team', 'company'], refKind: '',
+    refIdRequired: false, labelRequired: false,
+  });
+  assert.deepEqual(weeklyConstraintFieldState('access', 'asset'), {
+    showsRef: false, refKinds: [], refKind: '', refIdRequired: false, labelRequired: true,
+  });
+  assert.deepEqual(weeklyConstraintFieldState('', ''), {
+    showsRef: false, refKinds: [], refKind: '', refIdRequired: false, labelRequired: false,
+  });
+  assert.deepEqual(weeklyConstraintFieldState('constructor', ''), {
+    showsRef: false, refKinds: [], refKind: '', refIdRequired: false, labelRequired: false,
+  });
+
+  // The request body: a reference only as a pair, blanks are not sent.
+  assert.deepEqual(weeklyConstraintInput({
+    kind: 'material', ref_kind: 'purchase_order_item', ref_id: ' po-item-1 ', label: '', note: ' Before the front opens ',
+  }), { kind: 'material', refKind: 'purchase_order_item', refId: 'po-item-1', note: 'Before the front opens' });
+  assert.deepEqual(weeklyConstraintInput({ kind: 'resource', ref_kind: 'asset', ref_id: '' }), { kind: 'resource' });
+  assert.deepEqual(weeklyConstraintInput({ kind: 'resource', ref_id: 'asset-1' }), { kind: 'resource' });
+  assert.deepEqual(weeklyConstraintInput({ kind: 'access', label: ' Night permit ' }), { kind: 'access', label: 'Night permit' });
+  assert.deepEqual(weeklyConstraintInput({ kind: ' resource ', ref_kind: ' team ', ref_id: ' team-1 ', label: 'Crew A', note: '' }),
+    { kind: 'resource', refKind: 'team', refId: 'team-1', label: 'Crew A' });
+  assert.equal(weeklyConstraintInput({ kind: 'wbs', label: 'Not a kind' }), null);
+  assert.equal(weeklyConstraintInput({ kind: '' }), null);
+  assert.equal(weeklyConstraintInput({}), null);
+});
+
 test('the api client sends slice B writes with snake_case bodies and Idempotency-Key', async () => {
   const calls = [];
   const reply = value => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => value });
@@ -1025,6 +1363,62 @@ test('the api client sends slice B writes with snake_case bodies and Idempotency
   }), { outcome: 'mantenuto', confirmation_source: 'Source' });
 });
 
+test('the api client lists, adds and removes the constraints of a commitment', async () => {
+  const calls = [];
+  const reply = value => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => value });
+  let answer = null;
+  const api = createApi({
+    baseUrl: 'https://api.example.invalid',
+    fetchImpl: async (url, options) => { calls.push({ url, options }); return reply(answer); },
+  });
+  const base = 'https://api.example.invalid/api/sites/site-1/commitments/commitment-1/constraints';
+
+  answer = [constraint({
+    id: 'c-1', kind: 'material', ref_kind: 'purchase_order_item', ref_id: 'po-item-1',
+    label: null, ref_label: 'PO-001 · MAT-1 · Synthetic cable', display_label: 'PO-001 · MAT-1 · Synthetic cable', frozen: true,
+  })];
+  const list = await api.listCommitmentConstraints('site-1', 'commitment-1');
+  assert.equal(calls.at(-1).url, base);
+  assert.equal(calls.at(-1).options.method, undefined);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].displayLabel, 'PO-001 · MAT-1 · Synthetic cable');
+  assert.equal(list[0].refKind, 'purchase_order_item');
+  assert.equal(list[0].commitmentId, 'commitment-1');
+  assert.equal(list[0].frozen, true);
+
+  answer = constraint({ id: 'c-2', kind: 'access', label: 'Night permit', display_label: 'Night permit' });
+  const added = await api.addCommitmentConstraint('site-1', 'commitment-1', {
+    kind: 'access', label: 'Night permit', note: 'Synthetic note',
+  }, 'key-constraint');
+  let call = calls.at(-1);
+  assert.equal(call.url, base);
+  assert.equal(call.options.method, 'POST');
+  assert.equal(call.options.headers['Idempotency-Key'], 'key-constraint');
+  assert.deepEqual(JSON.parse(call.options.body), { kind: 'access', label: 'Night permit', note: 'Synthetic note' });
+  assert.equal(added.id, 'c-2');
+  assert.equal(added.displayLabel, 'Night permit');
+
+  // Without a key the header is not sent, and a reference travels snake_case.
+  await api.addCommitmentConstraint('site-1', 'commitment-1', { kind: 'hold', refKind: 'itp_point', refId: 'itp-1' });
+  call = calls.at(-1);
+  assert.equal('Idempotency-Key' in call.options.headers, false);
+  assert.deepEqual(JSON.parse(call.options.body), { kind: 'hold', ref_kind: 'itp_point', ref_id: 'itp-1' });
+
+  answer = { id: 'c-2', commitment_id: 'commitment-1', removed: true };
+  const removed = await api.removeCommitmentConstraint('site-1', 'commitment-1', 'c-2');
+  call = calls.at(-1);
+  assert.equal(call.url, `${base}/c-2`);
+  assert.equal(call.options.method, 'DELETE');
+  assert.equal(call.options.body, undefined);
+  assert.equal(removed.removed, true);
+  assert.equal(removed.commitmentId, 'commitment-1');
+
+  assert.deepEqual(weeklyConstraintPayload({ kind: 'resource', ref_kind: 'asset', ref_id: 'asset-1', label: null }),
+    { kind: 'resource', ref_kind: 'asset', ref_id: 'asset-1', label: null });
+  assert.deepEqual(weeklyConstraintPayload({ kind: 'access' }), { kind: 'access' });
+  assert.equal(weeklyConstraintFromApi(null), null);
+});
+
 test('the shell keeps one idempotency key per form and reloads conflicts without retry', async () => {
   const ui = lookaheadUi();
   const form = { dataset: {} };
@@ -1058,6 +1452,179 @@ test('the shell keeps one idempotency key per form and reloads conflicts without
   assert.match(appSource, /form\.dataset\?\.weeklyForm/);
   assert.match(appSource, /await submitWeeklyForm\(form\)/);
   assert.doesNotMatch(appSource, /'lookahead-action-take'[\s\S]{0,200}addOp/);
+  // The constraints are written with the same per-form key and the same
+  // detail reload; the constraint form shows the server message on a refusal.
+  assert.match(renderer, /freshApi\.addCommitmentConstraint\(selected, id, input, key\)/);
+  assert.match(renderer, /freshApi\.removeCommitmentConstraint\(selected, commitmentId, constraintId\)/);
+  assert.match(renderer, /weeklyConstraintInput\(data\)/);
+  assert.match(renderer, /weeklyConstraintErrorMessage\(error, t\)/);
+  assert.match(appSource, /form\.dataset\.weeklyForm === 'constraint'/);
+  assert.match(appSource, /'lookahead-constraint-remove': \(\) => \{ void removeLookaheadConstraint\(target\.dataset\.commitment, id\); \}/);
+});
+
+test('the shell adds a constraint with the fields of the chosen kind and one key per form', async () => {
+  const calls = [];
+  const ui = lookaheadUi();
+  ui.context.freshApi.addCommitmentConstraint = async (...args) => {
+    calls.push(args);
+    return constraint({ id: 'c-new' });
+  };
+  const form = fakeForm({
+    kind: 'material', ref_kind: 'purchase_order_item', ref_id: 'po-item-1', label: '',
+    note: 'Before the front opens',
+  }, { weeklyForm: 'constraint', commitment: 'commitment-1' });
+  const row = await ui.context.submitWeeklyForm(form);
+  assert.equal(row.id, 'c-new');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 3), ['site-1', 'commitment-1', {
+    kind: 'material', refKind: 'purchase_order_item', refId: 'po-item-1', note: 'Before the front opens',
+  }]);
+  const key = calls[0][3];
+  assert.match(key, /^[0-9a-f-]{36}$|^weekly-/);
+  // The caches are dropped so the detail shows what the server stored.
+  assert.equal(ui.context.lookaheadEpoch, 1);
+  assert.deepEqual(ui.toasts, [messages.it.weeklyConstraintAdded]);
+  // A second submit of the same form replays the same key.
+  await ui.context.submitWeeklyForm(form);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1][3], key);
+
+  // Whoever cannot propose adds nothing.
+  const viewerUi = lookaheadUi();
+  const viewerCalls = [];
+  viewerUi.context.role = () => 'viewer';
+  viewerUi.context.freshApi.addCommitmentConstraint = async (...args) => { viewerCalls.push(args); };
+  await assert.rejects(() => viewerUi.context.submitWeeklyForm(fakeForm({ kind: 'access', label: 'Night permit' },
+    { weeklyForm: 'constraint', commitment: 'commitment-1' })), /forbidden/);
+  assert.deepEqual(viewerCalls, []);
+
+  // A kind the contract does not know is refused before the request.
+  const invalidUi = lookaheadUi();
+  const invalidCalls = [];
+  invalidUi.context.freshApi.addCommitmentConstraint = async (...args) => { invalidCalls.push(args); };
+  await assert.rejects(() => invalidUi.context.submitWeeklyForm(fakeForm({ kind: 'wbs', label: 'x' },
+    { weeklyForm: 'constraint', commitment: 'commitment-1' })), /invalidData/);
+  assert.deepEqual(invalidCalls, []);
+});
+
+test('removing a constraint reloads the detail on a refusal and says what the server said', async () => {
+  const hold = constraint({
+    id: 'c-1', kind: 'hold', ref_kind: 'itp_point', ref_id: 'itp-1',
+    label: 'Hold on the pour', display_label: 'Hold on the pour', frozen: true,
+  });
+  const calls = [];
+  const ui = lookaheadUi({
+    detail: async () => commitment({ id: 'commitment-1', constraints: [hold] }),
+  });
+  ui.context.freshApi.removeCommitmentConstraint = async (...args) => {
+    calls.push(args);
+    return { id: 'c-1', commitment_id: 'commitment-1', removed: true };
+  };
+  // The button of a row names its commitment: the command passes it through.
+  ui.context.target = { dataset: { commitment: 'commitment-1' } };
+  ui.context.id = 'c-1';
+  ui.context.__commands['lookahead-constraint-remove']();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, [['site-1', 'commitment-1', 'c-1']]);
+  assert.deepEqual(ui.toasts, [messages.it.weeklyConstraintRemoved]);
+  assert.equal(ui.context.lookaheadEpoch, 1);
+
+  // A constraint the week froze meanwhile: the server refuses with 409, the
+  // detail is read again and the server message is what the page says.
+  const frozenUi = lookaheadUi({
+    detail: async () => commitment({ id: 'commitment-1', constraints: [hold] }),
+  });
+  frozenUi.context.freshApi.removeCommitmentConstraint = async () => {
+    throw Object.assign(new Error('A constraint frozen by a published week cannot be removed.'),
+      { status: 409, code: 'CONSTRAINT_FROZEN' });
+  };
+  frozenUi.context.lookaheadDetailId = 'commitment-1';
+  await frozenUi.context.removeLookaheadConstraint('commitment-1', 'c-1');
+  assert.deepEqual(frozenUi.toasts, [`${messages.it.weeklyErrorConstraintFrozen} `
+    + messages.it.weeklyErrorServerDetail.replace('{message}', 'A constraint frozen by a published week cannot be removed.')]);
+  assert.equal(frozenUi.context.lookaheadEpoch, 1);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  const html = frozenUi.nodes['#main'].innerHTML;
+  assert.match(html, /weekly-constraint-frozen/);
+  assert.match(html, /Hold on the pour/);
+  assert.doesNotMatch(html, /lookahead-constraint-remove/);
+
+  // A transport or server failure is said without dropping the detail in the page.
+  const failedUi = lookaheadUi();
+  failedUi.context.freshApi.removeCommitmentConstraint = async () => {
+    throw Object.assign(new Error('boom'), { status: 500, code: 'API_ERROR' });
+  };
+  await failedUi.context.removeLookaheadConstraint('commitment-1', 'c-1');
+  assert.equal(failedUi.context.lookaheadEpoch, 0);
+  assert.equal(failedUi.toasts.length, 1);
+
+  // Neither a viewer nor an offline session reaches the request.
+  const viewerUi = lookaheadUi();
+  const viewerCalls = [];
+  viewerUi.context.role = () => 'viewer';
+  viewerUi.context.freshApi.removeCommitmentConstraint = async (...args) => { viewerCalls.push(args); };
+  await viewerUi.context.removeLookaheadConstraint('commitment-1', 'c-1');
+  assert.deepEqual(viewerCalls, []);
+  assert.deepEqual(viewerUi.toasts, [messages.it.forbidden]);
+  const offlineUi = lookaheadUi();
+  const offlineCalls = [];
+  offlineUi.context.offline = true;
+  offlineUi.context.freshApi.removeCommitmentConstraint = async (...args) => { offlineCalls.push(args); };
+  await offlineUi.context.removeLookaheadConstraint('commitment-1', 'c-1');
+  assert.deepEqual(offlineCalls, []);
+  assert.deepEqual(offlineUi.toasts, [messages.it.coreOnlineOnly]);
+});
+
+test('the reference fields of the constraint form follow the chosen kind', () => {
+  const ui = lookaheadUi();
+  const form = fakeForm({ kind: 'material' });
+  const enabled = () => form.elements.ref_kind.options.filter(option => !option.disabled).map(option => option.value);
+  ui.context.syncWeeklyConstraintFields(form);
+  assert.deepEqual(enabled(), ['', 'purchase_order_item']);
+  assert.equal(form.elements.ref_kind.value, 'purchase_order_item');
+  assert.equal(form.elements.ref_id.required, true);
+  assert.equal(form.elements.label.required, false);
+  assert.deepEqual(form.refFields.map(field => field.hidden), [false, false]);
+
+  // A hold names its ITP point; a selection of another kind does not survive.
+  form.elements.kind.value = 'hold';
+  ui.context.syncWeeklyConstraintFields(form);
+  assert.deepEqual(enabled(), ['', 'itp_point']);
+  assert.equal(form.elements.ref_kind.value, 'itp_point');
+  assert.equal(form.elements.ref_id.required, true);
+
+  // A resource may name an asset, a team or a company, or none: the identifier
+  // is required only when a record is chosen.
+  form.elements.kind.value = 'resource';
+  ui.context.syncWeeklyConstraintFields(form);
+  assert.deepEqual(enabled(), ['', 'asset', 'team', 'company']);
+  assert.equal(form.elements.ref_kind.value, '');
+  assert.equal(form.elements.ref_id.required, false);
+  form.elements.ref_kind.value = 'team';
+  ui.context.syncWeeklyConstraintFields(form);
+  assert.equal(form.elements.ref_kind.value, 'team');
+  assert.equal(form.elements.ref_id.required, true);
+  assert.equal(form.elements.label.required, false);
+
+  // An access names no record: the reference fields go away, the label is required.
+  form.elements.kind.value = 'access';
+  ui.context.syncWeeklyConstraintFields(form);
+  assert.deepEqual(enabled(), ['']);
+  assert.equal(form.elements.ref_kind.value, '');
+  assert.equal(form.elements.ref_id.required, false);
+  assert.equal(form.elements.label.required, true);
+  assert.deepEqual(form.refFields.map(field => field.hidden), [true, true]);
+
+  // No kind yet: nothing is required and no reference field is shown.
+  const blank = fakeForm({});
+  ui.context.syncWeeklyConstraintFields(blank);
+  assert.equal(blank.elements.ref_id.required, false);
+  assert.equal(blank.elements.label.required, false);
+  assert.deepEqual(blank.refFields.map(field => field.hidden), [true, true]);
+
+  // The shell listens to the form wherever it is rendered.
+  assert.match(appSource, /document\.addEventListener\('change', async event => \{\s*\/\/ The fields of the constraint form depend on its kind[\s\S]{0,200}?const constraintForm = event\.target\.closest\?\.\('form\[data-weekly-form="constraint"\]'\);\s*if \(constraintForm\) syncWeeklyConstraintFields\(constraintForm\);/);
 });
 
 test('lookahead loading dialogs capture the modal version after opening', async () => {
@@ -1149,7 +1716,7 @@ test('409 WEEK_OUTCOMES_OPEN shows taken commitments to close and does not retry
 
 test('the service worker, browser allowlists and styles ship the lookahead module', () => {
   assert.match(swSource, /'\.\/weekly-commitments-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-144';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-145';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion >= 136, `cache version ${swVersion}`);
   assert.match(browserC03, /'weekly-commitments-ui\.mjs'/);
