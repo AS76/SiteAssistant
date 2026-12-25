@@ -44,7 +44,8 @@ export const wirMessageKeys = Object.freeze([
   'wirsLimitNotice', 'wirsReadOnly', 'wirsConflictReloaded', 'wirsCreateHint',
   'wirFilterStatus', 'wirFilterPlace', 'wirAllStatuses', 'wirAllPlaces',
   'wirNumber', 'wirTitleField', 'wirDescription', 'wirStatus', 'wirPlace', 'wirAsset', 'wirDocumentRevision',
-  'wirItpPoint', 'wirRequestedBy', 'wirRequestedAt', 'wirInspector', 'wirInspectedAt', 'wirOutcomeNote',
+  'wirItpPoint', 'itpLinkedActivity', 'wirRequestedBy', 'wirRequestedAt', 'wirInspector', 'wirInspectedAt',
+  'wirOutcomeNote',
   'wirLinkedNcr', 'wirSupersedes', 'wirVersion', 'wirCreatedAt', 'wirUpdatedAt', 'wirExternalReference',
   'wirOutcome', 'wirOutcomePassed', 'wirOutcomeFailed', 'wirOutcomeUnknown',
   'wirStatusRequested', 'wirStatusPassed', 'wirStatusFailed', 'wirStatusClosed', 'wirStatusCancelled',
@@ -85,6 +86,7 @@ const eventKeys = {
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g,
   character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
 const pick = (row, camel, snake, fallback = null) => row?.[camel] ?? row?.[snake] ?? fallback;
+const firstText = (...values) => values.map(value => String(value ?? '').trim()).find(Boolean) || '';
 const fill = (template, values) => String(template)
   .replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
 
@@ -103,6 +105,10 @@ function context(ctx = {}) {
     ncrs: Array.isArray(ctx.ncrs) ? ctx.ncrs : [],
     wirs: Array.isArray(ctx.wirs) ? ctx.wirs : [],
     itpPoints: Array.isArray(ctx.itpPoints) ? ctx.itpPoints : [],
+    // The site progress item is reached through the linked ITP point. The shell
+    // loads it only for a member who can see the progress module, so an absent
+    // item means the chain stays on the point.
+    progressItems: Array.isArray(ctx.progressItems) ? ctx.progressItems : [],
     prefill: ctx.prefill && typeof ctx.prefill === 'object' && !Array.isArray(ctx.prefill)
       ? ctx.prefill : {},
   };
@@ -482,14 +488,61 @@ function supersededWirLabel(wirId, ctx) {
   return wirNumber(row) || null;
 }
 
+function itpPointReference(wir, ctx) {
+  const { itpPoints } = context(ctx);
+  return wir.itpPointId ? itpPoints.find(item => item?.id === wir.itpPointId) || null : null;
+}
+
+// Canonical label of an ITP point: code · title, whichever of the two the
+// record carries.
+function itpPointCanonicalLabel(point) {
+  return [firstText(point?.code), firstText(point?.title)].filter(Boolean).join(' · ');
+}
+
 function itpPointLabel(wir, ctx) {
-  const { t, itpPoints } = context(ctx);
+  const { t } = context(ctx);
   if (wir.itpPointId) {
-    const point = itpPoints.find(item => item?.id === wir.itpPointId);
     // Never expose the raw UUID when a bounded reference list cannot resolve it.
-    return point ? point.code || point.title || null : null;
+    return itpPointCanonicalLabel(itpPointReference(wir, ctx)) || null;
   }
   return wir.itpPointCode || t('wirNoItpPoint');
+}
+
+// The site progress item hangs off the point, not off the WIR: it is named by
+// its canonical label (description · code, the title as fallback) and opens the
+// progress view on that item. A point without an item, an item the context
+// does not carry (progress module not visible, record missing) and an item
+// without a readable label leave the chain on the ITP point alone, without an
+// error and without printing an identifier.
+function progressItemLink(point, ctx) {
+  const { t, esc, progressItems } = context(ctx);
+  const itemId = pick(point, 'siteProgressItemId', 'site_progress_item_id');
+  if (!itemId) return '';
+  const item = progressItems.find(row => row?.id === itemId);
+  if (!item) return '';
+  const description = firstText(pick(item, 'description', 'description'), pick(item, 'title', 'title'));
+  const code = firstText(pick(item, 'code', 'code'), pick(item, 'wbsCode', 'wbs_code'));
+  const label = [description, code].filter(Boolean).join(' · ');
+  if (!label) return '';
+  return `<button type="button" data-command="core-detail" data-module="progress" data-id="${esc(itemId)}"`
+    + ` aria-label="${esc(`${t('itpLinkedActivity')}: ${label}`)}">${esc(label)}</button>`;
+}
+
+// One row of the detail: the linked ITP point, then the site progress item it
+// holds, as a short chain of navigable canonical labels. The identifiers stay
+// in the data-* attributes of the buttons. A point the context cannot resolve
+// and a record without a linked point keep the text the row showed before.
+function itpChainMarkup(wir, ctx) {
+  const { t, esc } = context(ctx);
+  const point = itpPointReference(wir, ctx);
+  const label = itpPointCanonicalLabel(point);
+  if (!point || !label) return esc(itpPointLabel(wir, ctx) || t('coreUnknown'));
+  const pointLink = `<button type="button" data-command="itp-open" data-id="${esc(point.id)}">${esc(label)}</button>`;
+  const itemLink = progressItemLink(point, ctx);
+  if (!itemLink) return pointLink;
+  return `<span class="wir-itp-chain">${pointLink}`
+    + '<span class="wir-chain-separator" aria-hidden="true"> › </span>'
+    + `${itemLink}</span>`;
 }
 
 function referenceFact(label, ctx) {
@@ -513,7 +566,7 @@ export function wirDetailMarkup(row, ctx = {}) {
     <div><dt>${esc(t('wirPlace'))}</dt><dd>${referenceFact(referencePlaceLabel(wir.placeId, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirAsset'))}</dt><dd>${referenceFact(referenceAssetLabel(wir.assetId, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirDocumentRevision'))}</dt><dd>${referenceFact(referenceDocumentRevisionLabel(wir.documentRevisionId, ctx), ctx)}</dd></div>
-    <div><dt>${esc(t('wirItpPoint'))}</dt><dd>${esc(itpPointLabel(wir, ctx) || t('coreUnknown'))}</dd></div>
+    <div><dt>${esc(t('wirItpPoint'))}</dt><dd>${itpChainMarkup(wir, ctx)}</dd></div>
     <div><dt>${esc(t('wirExternalReference'))}</dt><dd>${esc(wir.externalReference || t('wirNoPlace'))}</dd></div>
     <div><dt>${esc(t('wirRequestedBy'))}</dt><dd>${referenceFact(referenceMemberLabel(wir.requestedById, ctx), ctx)}</dd></div>
     <div><dt>${esc(t('wirRequestedAt'))}</dt><dd>${esc(formatWirInstant(wir.requestedAt, language))}</dd></div>

@@ -1148,7 +1148,7 @@ test('409 WEEK_OUTCOMES_OPEN shows taken commitments to close and does not retry
 
 test('the service worker, browser allowlists and styles ship the lookahead module', () => {
   assert.match(swSource, /'\.\/weekly-commitments-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-143';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-144';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion >= 136, `cache version ${swVersion}`);
   assert.match(browserC03, /'weekly-commitments-ui\.mjs'/);
