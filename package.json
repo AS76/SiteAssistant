@@ -34,10 +34,10 @@
     "migrations:schema": "node scripts/migrations-schema.mjs"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "0.6.3"
+    "@electric-sql/pglite": "0.6.4"
   },
   "dependencies": {
-    "@simplewebauthn/server": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "pg": "^8.23.1"
   }
 }
