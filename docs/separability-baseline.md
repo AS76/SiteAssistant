@@ -6,8 +6,7 @@ endpoints and areas answer 200 or 403 for the presets (`minimal`, `standard`,
 current behavior, not a design.
 
 The characterization is `tests/separability-baseline.test.mjs`. The tests pin
-the current expectations and will be updated in the S2–S5 slices. No product
-code, schema or workflow was changed by this slice.
+the current expectations; later slices update them as behavior changes.
 
 Run the suite with `node --test tests/separability-baseline.test.mjs`. It
 runs on SQLite by default and on PostgreSQL when `DB_DRIVER=pg` with
