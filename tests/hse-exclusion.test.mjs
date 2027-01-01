@@ -223,4 +223,50 @@ test('HSE capability exclusion (S5)', async t => {
     assert.equal(messages.it.hseOutOfScope.includes('perimetro'), true);
     assert.equal(messages.en.hseOutOfScope.includes('scope'), true);
   });
+
+  await t.test('the shell denies the excluded view to owner and demo even without session grants', async () => {
+    // The owner and demo module fallback in app.mjs carries hse:false, so the
+    // exclusion notice renders before any session module map could say
+    // otherwise; the loader is never invoked.
+    const { readFile } = await import('node:fs/promises');
+    const { createContext, runInContext } = await import('node:vm');
+    const source = await readFile(new URL('../app/app.mjs', import.meta.url), 'utf8');
+    const modulesFragment = source.slice(source.indexOf('const role = () =>'), source.indexOf('const moduleResources = {'));
+    const renderer = source.slice(source.indexOf('function renderCore()'), source.indexOf('// Sorting and per-column'));
+    assert.ok(modulesFragment.includes('ownerModules') && modulesFragment.includes('const permissions'), 'fragment covers the module resolution');
+    const { corePermissions, visibleModules } = await import('../app/domain.mjs');
+    const run = siteRole => {
+      const calls = [], main = { html: '', insertAdjacentHTML(position, html) { this.html += html; }, setAttribute() {} };
+      const context = createContext({
+        messages, language: 'it', view: 'hse', siteId: 'site-1',
+        session: { user: { id: 'user-1' }, roles: [{ site_id: 'site-1', role: siteRole }] },
+        state: {}, offline: false, navigator: { onLine: true }, columnFiltersOn: false, coreFilters: {},
+        hseView: 'register', hseAssetDetail: { id: '', expanded: new Set() },
+        visibleModules, corePermissions,
+        $: selector => selector === '#main' ? main : null,
+        heading: () => '<h1>View</h1>', button: () => '',
+        empty: (title, subtitle) => `<p class="empty">${messages.it[title]}${messages.it[subtitle]}</p>`,
+        t: key => messages.it[key], esc: value => String(value ?? ''),
+        renderHseViewToggle: () => '<div class="view-toggle"></div>',
+        moduleResources: { hse: ['hse', 'hseAssets'] },
+        coreResource: name => { calls.push(name); return { pending: true, name }; },
+        renderDeviations() {}, renderProgress() {}, renderBookings() {}, renderImpacts() {},
+        renderTools() {}, renderCertifications() {},
+        renderAuditPanel: () => '<aside></aside>', bindAuditPanel() {}, enhanceCoreTables: () => {},
+        errorMessage: () => 'Synthetic error',
+      });
+      runInContext(modulesFragment, context);
+      runInContext(renderer, context);
+      runInContext('renderCore()', context);
+      return { calls, html: main.html, visible: runInContext('moduleVisible("hse")', context) };
+    };
+    for (const siteRole of ['owner', 'demo_user']) {
+      const denied = run(siteRole);
+      assert.equal(denied.visible, false, `${siteRole}: moduleVisible('hse')`);
+      assert.deepEqual(denied.calls, [], `${siteRole} requests no data`);
+      assert.ok(denied.html.includes(messages.it.hseOutOfScope), `${siteRole} shows the exclusion notice`);
+      assert.ok(denied.html.includes(messages.it.hseOutOfScopeHint), `${siteRole} shows the exclusion hint`);
+      assert.doesNotMatch(denied.html, /view-toggle/);
+    }
+  });
 });

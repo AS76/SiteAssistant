@@ -2863,7 +2863,7 @@ function renderWbs() {
 }
 // Core modules are online-only and never write to the offline operation queue.
 const role = () => session?.roles?.find(member => member.site_id === siteId)?.role;
-const ownerModules = { logistics: true, workforce_names: true, workforce_presence: true, registry: true, documents: true, quality: true };
+const ownerModules = { logistics: true, workforce_names: true, workforce_presence: true, registry: true, documents: true, quality: true, hse: false };
 const siteModules = (targetSiteId = siteId) => {
   const siteRole = session?.roles?.find(member => member.site_id === targetSiteId)?.role;
   if (siteRole === 'owner') return ownerModules;
