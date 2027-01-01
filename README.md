@@ -353,9 +353,10 @@ The [policy file](config/import-retention.json) defaults to 90 days overall and 
 
 ```sh
 npm ci
-npm test
 npm run test:schema
 ```
+
+In local only perimeter tests are run, always by explicit file list: `node --test tests/<file>.test.mjs` (several files may be listed) or `node --test --test-name-pattern "<name>" tests/<file>.test.mjs`. The complete suite (all test files) is run by CI only (`ci.yml`, in shards); in local it is run only for a declared regression, with the explicit scripts `npm run test:ci` (and `npm run test:ci:pg` on real PostgreSQL). `npm test` and `npm run test:pg` remain aliases of the complete suite.
 
 The browser regression test is available separately:
 
@@ -378,13 +379,13 @@ npm run migrations:schema -- sqlite
 
 The manifest records each version, filename and SHA-256 for both dialects in version order. Only CRLF is normalized to LF before hashing. The SQLite snapshot comes from Node 24's bundled SQLite on a newly migrated database. PGlite checks migration execution and the common table, view and column layout with SQLite.
 
-`@electric-sql/pglite` 0.6.3 embeds PostgreSQL 19.0. Treat PGlite as a fast test-development engine, not as a PostgreSQL 16 oracle: it checks migration execution and the common table, view and column layout with SQLite, plus the inspection-table subset against `pg16.schema.json`. It does not prove full catalogue parity with PostgreSQL 16. The real `postgres:16` CI job and `npm run test:pg` remain authoritative; the exact PostgreSQL 16 catalogue comparison is skipped without a real PostgreSQL 16 database.
+`@electric-sql/pglite` 0.6.3 embeds PostgreSQL 19.0. Treat PGlite as a fast test-development engine, not as a PostgreSQL 16 oracle: it checks migration execution and the common table, view and column layout with SQLite, plus the inspection-table subset against `pg16.schema.json`. It does not prove full catalogue parity with PostgreSQL 16. The real `postgres:16` CI job remains authoritative for the complete suite on real PostgreSQL; the exact PostgreSQL 16 catalogue comparison is skipped without a real PostgreSQL 16 database.
 
 Generate the PostgreSQL snapshot against an isolated, already running PostgreSQL **16** test database. Set `DATABASE_URL_TEST` to that database in the shell and set `SA_TEST_DB` if its name differs from `siteassistant_test`.
 
 ```sh
 DB_DRIVER=pg npm run migrations:schema -- pg16
-npm run test:pg
+npm run test:ci:pg
 ```
 
 The generator checks the server major version and cleans up its temporary schema. The first real PostgreSQL 16 capture is pending. The real PostgreSQL job exercises the committed chain and compares it with the ordinary database opening path. The exact comparison runs once `pg16.schema.json` is present.
