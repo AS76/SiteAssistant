@@ -134,6 +134,7 @@ import './hse-ui.test.mjs';
 import './dashboard-layouts.test.mjs';
 import './dashboard-coverage.test.mjs';
 import './module-access.test.mjs';
+import './separability-baseline.test.mjs';
 import './workforce-permissions.test.mjs';
 import './workforce-bridge.test.mjs';
 import './member-workforce-links.test.mjs';
