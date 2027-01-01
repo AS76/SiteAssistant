@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { corePermissions, NAV_HUBS, navHubs, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, hseAttachmentNeedsReview, validDate, formatDateInput, parseDateInput, inspectionSuggestion, inspectionPhotoRequired } from '../app/domain.mjs';
+import { corePermissions, NAV_HUBS, navHubs, hubForView, HSE_TYPES, HSE_MANUAL_TYPES, HSE_SEVERITIES, filterHseEvents, hseCounts, hseAttachmentNeedsReview, validDate, formatDateInput, parseDateInput, inspectionSuggestion, inspectionPhotoRequired } from '../app/domain.mjs';
 import { HSE_TYPES as SERVER_TYPES, HSE_SEVERITIES as SERVER_SEVERITIES } from '../server/hse.mjs';
 import { createApi } from '../app/api.mjs';
 import { messages } from '../app/i18n.mjs';
@@ -8,8 +8,16 @@ import { readFile } from 'node:fs/promises';
 import { createContext, runInContext } from 'node:vm';
 
 test('HSE navigation, roles and bilingual labels match the register contract', () => {
-  assert.deepEqual(NAV_HUBS.find(hub => hub.id === 'assurance').items, ['itp', 'wirs', 'quality', 'punch', 'hse', 'handover', 'areas', 'certifications']);
+  assert.deepEqual(NAV_HUBS.find(hub => hub.id === 'assurance').items, ['itp', 'wirs', 'quality', 'punch', 'handover', 'areas', 'certifications']);
   assert.ok(!navHubs({ hse: false }).flatMap(hub => hub.items).includes('hse'));
+  // S5: the excluded view has no hub entry in any grant state, including a
+  // session map that would grant every module.
+  assert.ok(!navHubs({ hse: true }).flatMap(hub => hub.items).includes('hse'));
+  assert.equal(hubForView('hse'), null);
+  for (const language of ['it', 'en']) {
+    assert.equal(typeof messages[language].hseOutOfScope, 'string', `${language}.hseOutOfScope`);
+    assert.equal(typeof messages[language].hseOutOfScopeHint, 'string', `${language}.hseOutOfScopeHint`);
+  }
   // The register lists every type, including historical inspection events; the manual form
   // offers only the three factual ones.
   assert.deepEqual(HSE_TYPES, SERVER_TYPES);

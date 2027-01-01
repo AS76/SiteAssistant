@@ -8,7 +8,7 @@ import { createSite, createTask, getTask } from '../server/repository.mjs';
 import { createLoginLimiter, createSessionToken, hashPassword, verifyPassword, SESSION_TTL, SESSION_IDLE_TTL,
   SESSION_ACTIVITY_REFRESH_MS, tokenHash, ACCOUNT_SESSION_LIMIT, listAccountSessions,
   revokeAccountSession } from '../server/auth.mjs';
-import { MODULES } from '../server/module-access.mjs';
+import { MODULES, excludedModules } from '../server/module-access.mjs';
 import { truncateIp } from '../server/auth-events.mjs';
 import { approvedPrivacyConfig, NOTICE_URL, useNoticeUrl } from './helpers/privacy.mjs';
 import { seed } from '../server/seed.mjs';
@@ -85,8 +85,9 @@ test('login normalizes email, emits HttpOnly cookie, persists only token hash an
   const user = { ...users.owner, language: null, shared_demo: false };
   t.assert.deepStrictEqual(result.body, { user });
   t.assert.deepStrictEqual(me.body, { user, roles: [{ site_id: site.id, role: 'owner' }],
-    // The session carries the requester's own effective modules, never the matrix.
-    modules: { [site.id]: Object.fromEntries(MODULES.map(module => [module, true])) }, password_change_required: false });
+    // The session carries the requester's own effective modules, never the
+    // matrix; excluded capabilities stay inert even for the owner.
+    modules: { [site.id]: Object.fromEntries(MODULES.map(module => [module, !excludedModules.has(module)])) }, password_change_required: false });
   t.assert.doesNotMatch(JSON.stringify(result.body), /password|token|session_id/);
   for (const email of ['owner@example.invalid', 'missing@example.invalid']) {
     const failed = await request('/api/auth/login', { method: 'POST', body: { email, password: 'Wrong' } });

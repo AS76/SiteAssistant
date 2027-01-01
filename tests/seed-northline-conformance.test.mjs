@@ -22,7 +22,7 @@ import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.m
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
-import { test } from 'node:test';
+import { liftedTest as test } from './helpers/exclusion.mjs';
 import { HSE_READ_ROLES } from '../app/hse-permissions.mjs';
 import { apply, plan } from '../server/seed-northline.mjs';
 import { createServer } from '../server/http.mjs';

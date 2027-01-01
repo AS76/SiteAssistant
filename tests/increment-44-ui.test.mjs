@@ -54,7 +54,7 @@ function ui({ language = 'it', rows = [asset()], templates = [family()], history
     ...domain, messages, language,
     siteId: 'synthetic-site', session: { user: { id: 'synthetic-user' } },
     view: 'hse', hseView: 'inspections', hseAssetFilters: { category: '', status: '', ...filters }, hseAssetOrder: order,
-    coreFilters: { hse: {} }, moduleResources: { hse: ['hse', 'hseAssets'] },
+    coreFilters: { hse: {} }, moduleResources: { hse: ['hse', 'hseAssets'] }, moduleVisible: () => true,
     coreCache: new Map([['synthetic-site', new Map([['hseAssets', { data: rows }]])]]),
     state: { attachments: [] },
     attachmentSection: () => '',

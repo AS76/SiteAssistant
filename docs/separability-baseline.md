@@ -12,6 +12,45 @@ Run the suite with `node --test tests/separability-baseline.test.mjs`. It
 runs on SQLite by default and on PostgreSQL when `DB_DRIVER=pg` with
 `DATABASE_URL_TEST` set.
 
+## Excluded capabilities (S5)
+
+Since S5 the `hse` capability is **excluded from the initial scope** (G1
+decision: specialised HSE, HR, medical fitness and legally valid certification
+management). The mechanism (`server/module-access.mjs`):
+
+- `excludedModules = new Set(['hse'])` — the exclusion is enforced at the
+  effective-grant level, after presets and stored explicit rows:
+  `moduleAllowed` returns `false` before any membership lookup, so no preset,
+  no per-member decision and no owner or demo role can activate the module,
+  and `requireModule` answers `403 MODULE_FORBIDDEN` on every route of the
+  area (`404`/role-specific codes only where a documented precedent already
+  exists, for example the audit filter, the non-existent-record lookups and
+  the HSE role gate order).
+- `saveModuleAccess` rejects new `member_module_access` rows for an excluded
+  module (`400 ACCESS_INVALID`); existing rows and the underlying data stay in
+  the database and remain inert.
+- `listModuleAccess` and `ownModuleAccess` always report the excluded module
+  as `false`, so the owner matrix and the session map carry the inert key.
+- The presets keep listing the module, but the exclusion overrides them;
+  `presetAllows` alone never grants access.
+- Reversibility: removing `hse` from `excludedModules` restores the previous
+  behavior with no migration. The hse domain suites exercise that re-activation
+  path by lifting the exclusion for their test process
+  (`tests/helpers/exclusion.mjs`); `tests/hse-exclusion.test.mjs` pins the
+  shipped exclusion.
+
+Transversal surfaces that follow the module gate automatically:
+`/api/hse*` and `/api/hse-events*` routes, audit entities of the inspection
+flow (`hse_inspection_template`, `inspection_finding`; `hse_event` audit
+entries keep the documented filtered-list precedent), the
+`hse_certification_expired` exceptions rule, `hse_event`/`hse_inspection`
+attachments, the `hse_inspections` people reconciliation, and the exceptions
+aggregator per-rule module check. The assistant exposes no hse family
+(`server/assistant.mjs` `FAMILIES`). The interface offers no navigation entry
+(`app/domain.mjs` `NAV_HUBS`), and a deep link to the view shows the explicit
+out-of-scope notice with no data request (`app/app.mjs`, `renderCore`).
+
+
 ## Method
 
 Each characterization uses a synthetic site with a synthetic task and a
@@ -89,7 +128,10 @@ that answer 403 are exactly those whose gate list contains the denied module:
 | `documents` | `documents` |
 | `reporting` | `reporting/overview` |
 | `workforce_names` | `bookings` |
-| `certifications`, `hse`, `logistics`, `workforce_presence`, `registry`, `assets_write`, `quality` | none |
+| `certifications`, `logistics`, `workforce_presence`, `registry`, `assets_write`, `quality` | none |
+
+Since S5 the `hse` module is not part of this matrix at all: it is excluded
+from the initial scope and denied for every role (`tests/hse-exclusion.test.mjs`).
 
 ## Minimal cases
 
@@ -167,6 +209,9 @@ Deep-link and role behavior is not duplicated here: it is covered by
 - `server/module-access.mjs:10-11` — `overview` and `sites` are always
   allowed; `logistics`, `workforce_names`, `workforce_presence`, `documents`
   and `quality` are strict (explicit grant required).
+- `server/module-access.mjs` — since S5, `excludedModules` denies `hse` at the
+  effective-grant level for every role (see "Excluded capabilities (S5)"
+  above).
 - `server/module-access.mjs:24-31` — preset definitions and
   `presetAllows`.
 - `server/module-access.mjs:55-60` — `requireModule` throws 403

@@ -79,8 +79,13 @@ async function setup() {
   const { seed } = await import('../server/seed.mjs');
   const { provisionDemoFixture, withDemoEnvironment } = await import('./helpers/demo-seed.mjs');
   const { apply } = await import('../server/seed-demo.mjs');
-  const { saveModuleAccess } = await import('../server/module-access.mjs');
+  const { saveModuleAccess, excludedModules } = await import('../server/module-access.mjs');
   const { MemoryObjectStorage } = await import('./helpers/object-storage.mjs');
+  // S5 excludes the hse capability at the grant level. This regression covers
+  // the C03 data flow through the seeded inspection subject, so it lifts the
+  // exclusion for this process — the operation a future re-activation would
+  // perform. The shipped exclusion is pinned by tests/hse-exclusion.test.mjs.
+  excludedModules.delete('hse');
   const db = await openDb(':memory:', { driver: 'sqlite' });
   let server, browser;
   try {

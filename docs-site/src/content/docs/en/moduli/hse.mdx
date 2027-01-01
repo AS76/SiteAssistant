@@ -5,6 +5,10 @@ description: Register of near misses, accidents and site observations, without h
 
 import Shot from '../../../../components/Shot.astro';
 
+## HSE is not in this release
+
+The feature described on this page is **outside the initial scope** of this release: the view does not appear in the navigation and no role can enable it, not even the site owner. Every endpoint of the area answers `403 MODULE_FORBIDDEN`. Any existing rows stay stored in the database, audit entries included, with no deletion. The page remains as the reference for the inactive feature.
+
 The **HSE** view is the health and safety register of the selected site: near misses, accidents and observations. Every row records a fact — date, type, severity, location, number of people involved and measures taken — not the people themselves.
 
 The view has two screens: the **Register** of events, described below, and **Inspections**, the list of subjects to inspect with their last inspection, next due date and status. From the list you open the **subject page**, with the state, the inspection history and the individual checks, and from there owners and editors record a new inspection. See [The Inspections view](#the-inspections-view), [Opening a subject](#opening-a-subject-state-history-and-checks) and [Recording an inspection](#recording-an-inspection).

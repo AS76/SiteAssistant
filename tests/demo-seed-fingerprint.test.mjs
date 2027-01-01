@@ -5,7 +5,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import { DEMO_SEED_MARKER } from '../server/demo-seed-environment.mjs';
 import { demoSeedFingerprint, fingerprintFromMarker } from '../server/demo-seed-fingerprint.mjs';
 import * as demo from '../server/seed-demo.mjs';

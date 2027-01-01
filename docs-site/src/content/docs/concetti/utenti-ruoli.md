@@ -43,6 +43,8 @@ I permessi di cantiere dipendono dall'appartenenza. La stessa persona può esser
 | Creare impatti economici — solo API | Sì | Sì | Sì | No |
 | Far avanzare o chiudere un impatto economico | Sì | No | Sì | No |
 
+> **HSE non in questa versione.** Le righe del registro HSE, le attrezzature e le ispezioni descrivono una funzionalità **esclusa dal perimetro iniziale** di questa versione: nessun ruolo può usarla e nessun preset o concessione la attiva. Vedi [HSE](../../moduli/hse/). Le abilitazioni e la formazione restano incluse, con la categoria medica esclusa; la gestione certificativa con valenza legale resta fuori dal perimetro.
+
 \* Solo se designato verificatore dell'attività, e mai sul proprio lavoro. L'owner può verificare anche attività di cui non è il verificatore designato, ma non può verificare ciò che ha eseguito lui stesso. Un'attività assegnata con un nome libero, senza account collegato, può essere verificata solo da un owner.
 
 Il verificatore dichiara l'avanzamento solo per le voci nel perimetro «proprie attività», derivato alla lettura dal collegamento membro–dipendente e dalla squadra assegnata: senza collegamento o senza squadra il perimetro è vuoto. L'autore di una dichiarazione non può mai verificarla, owner compreso. Vedi [API REST](../../riferimento/api/).

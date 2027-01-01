@@ -84,7 +84,7 @@ function ui({ role = 'editor', language = 'it', templates = [family()], respond 
     ...domain, messages, language, api, freshApi: api, modalVersion: 0, crypto: globalThis.crypto,
     siteId: 'synthetic-site', session: { user: { id: 'synthetic-user', name: 'Synthetic inspector' } },
     view: 'hse', hseView: 'inspections', hseAssetFilters: { category: '', status: '' }, hseAssetOrder: 'due',
-    coreFilters: { hse: {} }, moduleResources: { hse: ['hse', 'hseAssets'] },
+    coreFilters: { hse: {} }, moduleResources: { hse: ['hse', 'hseAssets'] }, moduleVisible: () => true,
     coreCache: new Map([['synthetic-site', new Map([['hseAssets', { data: [asset()] }]])]]),
     permissions: () => domain.corePermissions(role), offline: false, navigator: { onLine: true }, columnFiltersOn: false,
     t(key) { if (!Object.hasOwn(messages[language], key)) missingKeys.push(key); return messages[language][key] ?? key; },

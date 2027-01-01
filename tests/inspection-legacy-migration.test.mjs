@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import { randomUUID } from 'node:crypto';
 import { createAttachment, createSite, deleteAttachment } from '../server/repository.mjs';
 import { createHseEvent } from '../server/hse.mjs';

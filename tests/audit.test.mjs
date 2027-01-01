@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import { randomUUID } from 'node:crypto';
 import { readdir } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';

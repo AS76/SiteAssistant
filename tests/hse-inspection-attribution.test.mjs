@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import { PGlite } from '@electric-sql/pglite';
 import { createHseAsset } from '../server/hse-assets.mjs';
 import { createInspection } from '../server/hse-inspections.mjs';

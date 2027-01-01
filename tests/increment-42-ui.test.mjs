@@ -85,7 +85,7 @@ function ui({ language = 'it', rows = assets(), events = [], layout = 'inspectio
     coreFilters: { hse: { type: '', severity: '', from: '', to: '' } },
     coreData: name => name === 'hseAssets' ? rows : name === 'hse' ? events : [],
     coreResource: name => { requested.push(name); return { pending, error }; },
-    moduleResources: { hse: ['hse', 'hseAssets'] },
+    moduleResources: { hse: ['hse', 'hseAssets'] }, moduleVisible: () => true,
     t: key => messages[language][key] ?? key, currentSite: () => ({ code: 'SYN', name: 'Synthetic site' }),
     permissions: () => ({ hse: true, hseWrite: true }),
     $: selector => selector === '#main' ? main : null,
@@ -277,7 +277,7 @@ test('asset loader caches per site, ignores stale completions and reloads after 
   const calls = [], pending = [], renders = [];
   const context = createContext({
     siteId: 'synthetic-a', session: { user: { id: 'synthetic-user' } }, view: 'hse',
-    moduleResources: { hse: ['hse', 'hseAssets'] }, coreCache: new Map(),
+    moduleResources: { hse: ['hse', 'hseAssets'] }, coreCache: new Map(), moduleVisible: () => true,
     freshApi: { listHseAssets: async input => { calls.push(input); return new Promise(resolve => pending.push(resolve)); } },
     render: () => renders.push(context.siteId), rememberTodayResource() {},
     hseAssetDetail: { id: '', expanded: new Set() },

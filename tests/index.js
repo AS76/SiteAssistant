@@ -127,6 +127,7 @@ import './certifications.test.mjs';
 import './certifications-expiring-ui.test.mjs';
 import './static-dev.test.mjs';
 import './hse.test.mjs';
+import './hse-exclusion.test.mjs';
 import './audit.test.mjs';
 import './audit-ui.test.mjs';
 import './hse-ui.test.mjs';

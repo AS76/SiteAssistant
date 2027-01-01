@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { TEMPLATES, templatesForJurisdiction, findTemplate } from '../server/checklists.mjs';

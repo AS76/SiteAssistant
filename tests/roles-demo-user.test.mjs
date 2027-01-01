@@ -151,18 +151,22 @@ test('the demo grants every module on sandbox memberships and keeps all reads an
   // own decisions from the session instead.
   await f.call(`/api/member-access?site_id=${siteId}`, 403, { role: 'demo' });
   const { members } = await f.call(`/api/member-access?site_id=${siteId}`, 200, { role: 'owner' });
-  t.assert.deepStrictEqual(members.find(member => member.user_id === f.demo.id).modules,
-    Object.fromEntries(MODULES.map(module => [module, true])));
-  t.assert.deepStrictEqual((await f.call('/api/auth/me', 200)).modules[siteId],
-    Object.fromEntries(MODULES.map(module => [module, true])));
+  // S5: the excluded hse module reads false for every role, the demo bypass
+  // covers every other module.
+  const expectedModules = Object.fromEntries(MODULES.map(module => [module, module !== 'hse']));
+  t.assert.deepStrictEqual(members.find(member => member.user_id === f.demo.id).modules, expectedModules);
+  t.assert.deepStrictEqual((await f.call('/api/auth/me', 200)).modules[siteId], expectedModules);
   const sites = [siteId, f.outside.id];
   for (const id of sites) {
     const status = id === siteId ? 200 : 404;
     for (const family of ['dashboard', 'report', 'tasks', 'diary', 'deviations', 'site-progress', 'time-bookings',
-      'wbs', 'cost-impacts', 'tools', 'certifications', 'hse-events', 'purchase-orders', 'packages', 'shipments',
+      'wbs', 'cost-impacts', 'tools', 'certifications', 'purchase-orders', 'packages', 'shipments',
       'employees', 'work-days', 'audit-events', 'import-mappings']) {
       await f.call(`/api/${family}?site_id=${id}`, status);
     }
+    // S5: the hse capability is excluded, so even the demo role reads 403 on
+    // the own site; another site keeps the opaque site-level 404.
+    await f.call(`/api/hse-events?site_id=${id}`, id === siteId ? 403 : 404);
     await f.call(`/api/workforce/presence?site_id=${id}&date=2026-01-01`, status);
   }
   const employee = randomUUID(), workDay = randomUUID(), item = randomUUID(), deviation = randomUUID();
@@ -175,7 +179,6 @@ test('the demo grants every module on sandbox memberships and keeps all reads an
   for (const [route, body, method = 'POST', status = 201] of [
     ['/api/tools', { site_id: siteId, name: 'Synthetic tool' }],
     ['/api/certifications', { siteId, employeeId: employee, name: 'Synthetic certification', category: 'training' }],
-    ['/api/hse-events', { siteId, type: 'near_miss', severity: 'low', occurredOn: '2026-01-01' }],
     ['/api/time-bookings', { work_day_id: workDay, site_progress_item_id: item, hours: 1 }],
     ['/api/wbs', { site_id: siteId, wbs_code: 'DEMO-WBS' }],
     [`/api/deviations/${deviation}/owner`, { userId: f.demo.id }, 'PATCH', 200],
@@ -184,6 +187,10 @@ test('the demo grants every module on sandbox memberships and keeps all reads an
     await f.write(route, 403, body, 'viewer', method);
     await f.write(route, status, body, 'demo', method);
   }
+  // S5: the demo bypass never re-activates the excluded hse capability.
+  const hseBody = { siteId, type: 'near_miss', severity: 'low', occurredOn: '2026-01-01' };
+  await f.write('/api/hse-events', 403, hseBody, 'viewer');
+  await f.write('/api/hse-events', 403, hseBody, 'demo');
   const orderBody = { siteId, poNo: 'DEMO-PO', orderedOn: '2026-01-01', supplierName: 'Synthetic supplier' };
   await f.write('/api/purchase-orders', 403, orderBody, 'viewer');
   const order = await f.write('/api/purchase-orders', 201, orderBody);
