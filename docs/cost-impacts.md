@@ -65,4 +65,4 @@ rollback, concurrent closures, SQL constraints and migration replay. It runs the
 same cases on SQLite and PostgreSQL through PGlite; with `DB_DRIVER=pg` it instead uses
 the PostgreSQL test database configured according to the existing safeguards.
 
-Commands: `npm test` and `npm run test:schema`.
+Commands (T-01 policy): locally run the perimeter test with an explicit file list (`node --test tests/cost-impacts.test.mjs`); the complete suite runs in CI or, for a declared regression, with `npm run test:ci` (and `npm run test:ci:pg` on real PostgreSQL; `npm test` remains an alias of the complete suite). `npm run test:schema` stays unchanged.
