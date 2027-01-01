@@ -13,7 +13,7 @@ test('the five hubs keep every route in one place, without duplicates or empty h
   assert.deepEqual(navHubs(), [
     { id: 'regia', label: 'hubRegia', items: ['today', 'overview', 'lookahead'] },
     { id: 'execution', label: 'hubExecution', items: ['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs'] },
-    { id: 'assurance', label: 'hubAssurance', items: ['hse', 'handover', 'areas', 'certifications'] },
+    { id: 'assurance', label: 'hubAssurance', items: ['handover', 'areas', 'certifications'] },
     { id: 'logistics', label: 'hubLogistics', items: ['places', 'assets', 'tools'] },
     { id: 'governance', label: 'hubGovernance', items: ['client_messages', 'impacts'] },
   ]);

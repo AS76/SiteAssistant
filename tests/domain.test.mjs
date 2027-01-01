@@ -83,13 +83,15 @@ test('operational verification classifies historical closure, waiver, verified c
   assert.equal(taskVerificationOutcome({ status: 'in_progress', acceptance_state: 'accepted' }), 'pending');
 });
 
-test('NAV_HUBS integrity: five hubs, an eight-view Assurance exception, no duplicates, D4 views excluded', () => {
+test('NAV_HUBS integrity: five hubs, no duplicates, D4 views and the excluded capability excluded', () => {
   assert.deepEqual(NAV_HUBS.map(hub => hub.id), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
   const items = NAV_HUBS.flatMap(hub => hub.items);
-  assert.equal(items.length, 28);
-  assert.equal(new Set(items).size, 28);
+  assert.equal(items.length, 27);
+  assert.equal(new Set(items).size, 27);
+  // S5: the excluded hse view has no hub entry in any grant state.
+  assert.ok(!items.includes('hse'), 'hse');
   assert.ok(NAV_HUBS.every(hub => hub.items.length >= 1
-    && hub.items.length <= (hub.id === 'assurance' ? 8 : 6)));
+    && hub.items.length <= (hub.id === 'assurance' ? 7 : 6)));
   for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
   for (const hub of NAV_HUBS) for (const item of hub.items) assert.equal(hubForView(item).id, hub.id);
   for (const outOfHub of ['sites', 'reporting', 'settings', 'unknown']) assert.equal(hubForView(outOfHub), null);
@@ -100,14 +102,14 @@ test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does
   assert.deepEqual(navHubs(full).map(hub => [hub.id, hub.items]), [
     ['regia', ['today', 'exceptions', 'overview', 'lookahead']],
     ['execution', ['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs']],
-    ['assurance', ['itp', 'wirs', 'quality', 'punch', 'hse', 'handover', 'areas', 'certifications']],
+    ['assurance', ['itp', 'wirs', 'quality', 'punch', 'handover', 'areas', 'certifications']],
     ['logistics', ['logistics', 'places', 'assets', 'tools']],
     ['governance', ['documents', 'correspondence', 'client_messages', 'impacts', 'workforce_presence', 'registry']],
   ]);
   // No grants: strict modules (and their aliased registers) stay hidden.
   assert.deepEqual(navHubs().flatMap(hub => hub.items),
     ['today', 'overview', 'lookahead', 'tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs',
-      'hse', 'handover', 'areas', 'certifications', 'places', 'assets', 'tools', 'client_messages', 'impacts']);
+      'handover', 'areas', 'certifications', 'places', 'assets', 'tools', 'client_messages', 'impacts']);
   // Denying every view of a hub removes the hub, not just its views.
   assert.deepEqual(navHubs({ client_messages: false, impacts: false }).map(hub => hub.id),
     ['regia', 'execution', 'assurance', 'logistics']);
