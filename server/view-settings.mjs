@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { RepositoryError, requireRole, WRITE_ROLES } from './repository.mjs';
+import { requireModule } from './module-access.mjs';
 
 const modules = new Set(['tasks', 'deviations', 'progress', 'bookings', 'impacts', 'wbs']);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -75,6 +76,10 @@ export async function listViews(db, { siteId, module } = {}, user) {
   const site = validId(siteId, 'site_id');
   validModule(module);
   const role = await viewRole(db, site, user);
+  // A view belongs to the module named in its row: asking for a module the
+  // member cannot use is refused, the same outcome as the entity-filtered
+  // attachment list.
+  await requireModule(db, site, user, module);
   return (await db.all(`SELECT * FROM view_settings WHERE site_id = ? AND module = ?
     ${role === 'owner' ? '' : 'AND (shared = TRUE OR owner_id = ?)'} ORDER BY name, id`,
   site, module, ...(role === 'owner' ? [] : [user.id]))).map(publicView);
@@ -86,6 +91,7 @@ export async function createView(db, { siteId, module, name, shared = false, pay
   validModule(module);
   const viewName = validName(name), isShared = validShared(shared), state = validPayload(payload);
   await viewRole(db, site, user, WRITE_ROLES);
+  await requireModule(db, site, user, module);
   const now = new Date().toISOString();
   return publicView(await uniqueWrite(db, () => db.get(`INSERT INTO view_settings
     (id, site_id, module, name, owner_id, shared, payload, created_at, updated_at)
@@ -97,6 +103,9 @@ async function editableView(db, id, user) {
   const row = await db.get('SELECT * FROM view_settings WHERE id = ?', id);
   if (!row) fail(404, 'View not found.', 'VIEW_NOT_FOUND');
   const role = await viewRole(db, row.site_id, user);
+  // The view belongs to its module: an edit or delete of a view whose module
+  // is not allowed is refused for the same reason as the list.
+  await requireModule(db, row.site_id, user, row.module);
   if (row.owner_id !== user.id && role !== 'owner') fail(403, 'Only the view owner or a site owner may change this view.', 'VIEW_FORBIDDEN');
   return row;
 }
