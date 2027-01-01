@@ -15,10 +15,10 @@ Webapp for the site manager: connects planning, work performed, verification and
 | Frontend | Static SPA in `app/` (native HTML/CSS/JS, no framework) | views: Overview, Sites, Tasks (board/list), Project structure (tree), Diary; IT/EN |
 | Backend | **Node.js 24 + `node:http`** (no framework) | `server/http.mjs`, `repository.mjs`, domain modules |
 | Data access | **Plain `pg`** + `Storage` abstraction (SQLite/pg drivers, PGlite in tests, no ORM) | explicit SQL queries, versioned migration pairs, including 050 for invitations |
-| Database | PostgreSQL in production; SQLite in development and tests; PostgreSQL for `npm run test:pg` | same contract via `Storage` |
+| Database | PostgreSQL in production; SQLite in development and tests; real PostgreSQL for the declared-suite run `npm run test:ci:pg` | same contract via `Storage` |
 | Identity | **Local**: email+password (`scrypt`), `HttpOnly` cookie sessions, **WebAuthn passkeys** (035), site roles (owner/editor/verifier/viewer), **per-module access per member** (023), **invite-only onboarding** (`invitations`; approval of the privacy notice required; legacy self-service access requests are closed with 403 `ACCESS_REQUESTS_CLOSED`) | no OIDC provider for now |
 | Files | **S3-compatible** object storage, configured through `S3_*` (no filesystem adapter) | hand-rolled SigV4 client (`node:crypto`), SHA-256 readback |
-| Checks | Domain + integration tests (SQLite/PGlite and real pg), schema checks, browser regression | `npm test`, `npm run test:pg`, `npm run test:schema`, `npm run test:browser:c03` |
+| Checks | Domain + integration tests (SQLite/PGlite and real pg), schema checks, browser regression. Locally only perimeter tests with an explicit file list; the complete suite runs in CI and locally only for a declared regression (`npm test` and `npm run test:pg` stay aliases of the complete suite) | `node --test tests/<file>.test.mjs`, `npm run test:ci`, `npm run test:ci:pg`, `npm run test:schema`, `npm run test:browser:c03` |
 
 **Runtime dependencies: `pg` and `@simplewebauthn/server` only.** The backend deliberately has no framework/ORM.
 
@@ -152,7 +152,7 @@ A payload expires when its age from `created_at` strictly exceeds its window in 
 ## Hosting and deployment
 
 - **Hosting**: the project does not operate a hosted demo or hosted service. Operators self-host; the README describes the supported deployment and the required environment variables.
-- **Database**: PostgreSQL in production and SQLite in development/tests (`npm run test:pg` for real PostgreSQL tests).
+- **Database**: PostgreSQL in production and SQLite in development/tests (real PostgreSQL suite: `npm run test:ci:pg`, in CI or for a declared regression).
 - **Files**: any S3-compatible store reached through the same `S3_*` variables; no hosted bucket is operated by the project.
 - **Manual**: `docs-site/` (Astro+Starlight) → GitHub Pages (`as76.github.io/SiteAssistant`), rebuilt and published by the docs workflow on every change to `main`; the content itself is edited by hand.
 - **CI**: workflows under `.github/workflows/` (`ci.yml`, `content-scan.yml`, `docs-freshness.yml`, `docs.yml`); the six required checks are listed in `CONTRIBUTING.md`.
