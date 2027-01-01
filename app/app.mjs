@@ -2866,15 +2866,25 @@ const role = () => session?.roles?.find(member => member.site_id === siteId)?.ro
 const ownerModules = { logistics: true, workforce_names: true, workforce_presence: true, registry: true, documents: true, quality: true, hse: false };
 const siteModules = (targetSiteId = siteId) => {
   const siteRole = session?.roles?.find(member => member.site_id === targetSiteId)?.role;
-  // Owner and demo bypass module checks on the server, so the shell used to
-  // read the hardcoded ownerModules. S5 pins hse:false there; the session
-  // module map (own effective decisions, served with auth/me) overlays it when
-  // present: in production the server never grants an excluded module, while
-  // the in-process re-activation lift of the browser regressions grants it
-  // again. A missing session map keeps the ownerModules fallback, exclusion
+  // Owner and demo bypass module checks on the server, so the shell reads the
+  // hardcoded ownerModules. S5 pins hse:false there; only the decisions the
+  // base map already denies (the excluded capabilities) follow the session
+  // module map (own effective decisions, served with auth/me): in production
+  // the server never grants an excluded module, while the in-process
+  // re-activation lift of the browser regressions grants it again. Per-member
+  // denials retained from before a promotion do not hide anything the server
+  // still bypasses, and the demo registry suppression is re-applied after the
+  // overlay. A missing session map keeps the ownerModules fallback, exclusion
   // included.
-  if (siteRole === 'owner') return { ...ownerModules, ...session?.modules?.[targetSiteId] };
-  if (siteRole === 'demo_user') return { ...ownerModules, ...session?.modules?.[targetSiteId], registry: false };
+  const ownerSessionModules = () => {
+    const grants = session?.modules?.[targetSiteId];
+    const overlay = grants
+      ? Object.fromEntries(Object.entries(grants).filter(([module]) => ownerModules[module] === false))
+      : {};
+    return { ...ownerModules, ...overlay };
+  };
+  if (siteRole === 'owner') return ownerSessionModules();
+  if (siteRole === 'demo_user') return { ...ownerSessionModules(), registry: false };
   // The owner-only matrix is not fetched for other members: their own effective
   // decisions arrive with the session.
   const grants = session?.modules?.[targetSiteId]

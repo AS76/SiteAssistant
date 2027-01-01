@@ -79,6 +79,20 @@ test('HSE capability exclusion (S5)', async t => {
     assert.equal(await db.get('SELECT allowed FROM member_module_access WHERE site_id = ? AND module = ?', site.id, 'hse').then(row => Boolean(row.allowed)), true);
   });
 
+  await t.test('a retained owner denial does not hide a module the server bypasses', async () => {
+    const now = new Date().toISOString();
+    await db.run(`INSERT INTO member_module_access (id, site_id, user_id, module, allowed, created_at, updated_at)
+      VALUES (?, ?, ?, 'logistics', ${isPg ? 'FALSE' : '0'}, ?, ?)`,
+    randomUUID(), site.id, users.owner.id, now, now);
+    // The owner bypasses module checks on the server; the stored denial stays
+    // in the session map but must not hide the module in the shell either.
+    assert.equal(await moduleAllowed(db, site.id, users.owner, 'logistics'), true);
+    const own = await ownModuleAccess(db, users.owner);
+    assert.equal(own[site.id].logistics, false);
+    await db.run('DELETE FROM member_module_access WHERE site_id = ? AND user_id = ? AND module = ?',
+      site.id, users.owner.id, 'logistics');
+  });
+
   await t.test('the owner matrix and the session map always read hse as inert false', async () => {
     const matrix = await api(`/api/member-access?site_id=${site.id}`, { cookie: cookies.owner });
     assert.equal(matrix.status, 200);
@@ -289,5 +303,11 @@ test('HSE capability exclusion (S5)', async t => {
       assert.equal(runInContext('siteModules("site-1").registry', lifted.context),
         siteRole === 'demo_user' ? false : true, `${siteRole} registry`);
     }
+    // A retained per-member denial on a module the owner bypasses on the
+    // server is ignored by the overlay: only the excluded capability follows
+    // the session map.
+    const retained = run('owner', { ...Object.fromEntries(MODULES.map(module => [module, true])), logistics: false });
+    assert.equal(runInContext('moduleVisible("logistics")', retained.context), true, 'owner retained denial keeps the bypass');
+    assert.equal(runInContext('moduleVisible("hse")', retained.context), true, 'owner lifted hse');
   });
 });
