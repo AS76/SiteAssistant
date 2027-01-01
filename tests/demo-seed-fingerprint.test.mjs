@@ -5,16 +5,11 @@ import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import { DEMO_SEED_MARKER } from '../server/demo-seed-environment.mjs';
 import { demoSeedFingerprint, fingerprintFromMarker } from '../server/demo-seed-fingerprint.mjs';
 import * as demo from '../server/seed-demo.mjs';
 import * as northline from '../server/seed-northline.mjs';
-// S5 keeps the hse domain logic in the codebase while denying it at the grant
-// level; this suite lifts the exclusion for the process to keep covering that
-// logic (see tests/helpers/exclusion.mjs).
-import { liftExcludedCapabilities } from './helpers/exclusion.mjs';
-liftExcludedCapabilities();
 import { transitionPurchaseOrderItem, updatePurchaseOrderItem } from '../server/purchase-orders.mjs';
 import { approveTemplate, createTemplate } from '../server/hse-templates.mjs';
 import { updateHseAsset } from '../server/hse-assets.mjs';

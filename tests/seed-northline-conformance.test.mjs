@@ -22,17 +22,12 @@ import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.m
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
-import { test } from 'node:test';
+import { liftedTest as test } from './helpers/exclusion.mjs';
 import { HSE_READ_ROLES } from '../app/hse-permissions.mjs';
 import { apply, plan } from '../server/seed-northline.mjs';
 import { createServer } from '../server/http.mjs';
 import { MemoryObjectStorage } from './helpers/object-storage.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
-// S5 keeps the hse domain logic in the codebase while denying it at the grant
-// level; this suite lifts the exclusion for the process to keep covering that
-// logic (see tests/helpers/exclusion.mjs).
-import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
-liftExcludedCapabilities();
 
 const SITE_CODES = ['NL-IT-01', 'NL-UK-01'];
 

@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
@@ -20,11 +20,6 @@ import {
   createSite, createTask, createDiary, createAttachment, listAttachments, getAttachment,
   deleteAttachment, MAX_ATTACHMENT_BYTES,
 } from '../server/repository.mjs';
-// S5 keeps the hse domain logic in the codebase while denying it at the grant
-// level; this suite lifts the exclusion for the process to keep covering that
-// logic (see tests/helpers/exclusion.mjs).
-import { liftExcludedCapabilities } from './helpers/exclusion.mjs';
-liftExcludedCapabilities();
 
 const data = Buffer.from('%PDF-1.7\nSynthetic attachment\n%%EOF\n');
 const sha = value => createHash('sha256').update(value).digest('hex');

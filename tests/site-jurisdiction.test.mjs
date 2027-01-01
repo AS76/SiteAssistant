@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
@@ -14,11 +14,6 @@ import { createTemplate, seedTemplateCatalogue } from '../server/hse-templates.m
 import { createServer } from '../server/http.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { observeMigrations } from './helpers/migrations.mjs';
-// S5 keeps the hse domain logic in the codebase while denying it at the grant
-// level; this suite lifts the exclusion for the process to keep covering that
-// logic (see tests/helpers/exclusion.mjs).
-import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
-liftExcludedCapabilities();
 
 // Same in-process PostgreSQL adapter as the other suites; no database service required.
 async function database(t, driver, afterCommit) {

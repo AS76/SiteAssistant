@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test from './helpers/exclusion.mjs';
 import { randomUUID } from 'node:crypto';
 import { createAttachment, createSite, deleteAttachment } from '../server/repository.mjs';
 import { createHseEvent } from '../server/hse.mjs';
@@ -8,11 +8,6 @@ import {
 import { authFixture } from './helpers/auth.mjs';
 import { openTestDb } from './helpers/db.mjs';
 import { MemoryObjectStorage, syntheticProvenance } from './helpers/object-storage.mjs';
-// S5 keeps the hse domain logic in the codebase while denying it at the grant
-// level; this suite lifts the exclusion for the process to keep covering that
-// logic (see tests/helpers/exclusion.mjs).
-import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
-liftExcludedCapabilities();
 
 const pdf = Buffer.from('%PDF-1.7\nSynthetic handover evidence\n%%EOF\n');
 
