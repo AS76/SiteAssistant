@@ -25,12 +25,12 @@ Backend, authentication, import and attachments are implemented and running. Do 
 ```sh
 npm ci
 npm run dev                  # API + interface at http://localhost:8787
-npm test                     # suites on SQLite + PGlite
-npm run test:pg              # suite on real PostgreSQL (DB_DRIVER=pg)
-npm run test:schema          # schema verification
+npm run test:schema          # schema verification (single file)
 npm run test:browser:c03     # C03 regression (Playwright + Chromium)
 npm run seed && npm run seed:demo    # synthetic data; then server/seed-northline.mjs --apply
 ```
+
+In local only perimeter tests are run, always by explicit file list: `node --test tests/<file>.test.mjs` (several files may be listed) or `node --test --test-name-pattern "<name>" tests/<file>.test.mjs`. The complete suite (all test files) is run by CI only (`ci.yml`, in shards); in local it is run only for a declared regression, with the explicit scripts `npm run test:ci` (and `npm run test:ci:pg` on real PostgreSQL). `npm test` and `npm run test:pg` remain aliases of the complete suite.
 
 CI is the authority for current test counts and job status; do not copy historical counts into instructions. `ci.yml` and the required checks must be green. If the C03 browser regression fails, the cause must be sought in the fixture or in the code: the `workforce_names` module stays explicit and is not granted by role to make the test pass.
 
@@ -60,7 +60,7 @@ The only exception is the administrative bypass, valid **only through a pull req
 
 ## Verification
 
-After changes to the logic: `npm test`. For changes to the SQL model: `npm run test:schema`. For significant UI, if Playwright and Chromium are available, also run the browser flows (README).
+After changes to the logic: run the perimeter test files explicitly (`node --test tests/<file>.test.mjs ...`). For changes to the SQL model: `npm run test:schema`. For significant UI, if Playwright and Chromium are available, also run the browser flows (README).
 
 ## Code review protocol
 

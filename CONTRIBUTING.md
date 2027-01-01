@@ -50,6 +50,12 @@ The administrative bypass
 exists only for documented emergencies and is still exercised through a pull request, with the reason
 motivated in the merge message.
 
+## Local test policy
+
+In local only perimeter tests are run, always by explicit file list: `node --test tests/<file>.test.mjs` (several files may be listed) or `node --test --test-name-pattern "<name>" tests/<file>.test.mjs`. Test files must be indicated explicitly; there is no glob on `tests/*`.
+
+The complete suite (all test files) is run by CI only (`ci.yml`, in shards); in local it is run only for a declared regression, with the explicit scripts `npm run test:ci` (and `npm run test:ci:pg` on real PostgreSQL). `npm test` and `npm run test:pg` remain aliases of the complete suite.
+
 ## Commits
 
 One commit per accepted increment, message in English, body with the decisions and the test counts.
