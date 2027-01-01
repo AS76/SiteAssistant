@@ -235,11 +235,12 @@ test('HSE capability exclusion (S5)', async t => {
     const renderer = source.slice(source.indexOf('function renderCore()'), source.indexOf('// Sorting and per-column'));
     assert.ok(modulesFragment.includes('ownerModules') && modulesFragment.includes('const permissions'), 'fragment covers the module resolution');
     const { corePermissions, visibleModules } = await import('../app/domain.mjs');
-    const run = siteRole => {
+    const run = (siteRole, modules) => {
       const calls = [], main = { html: '', insertAdjacentHTML(position, html) { this.html += html; }, setAttribute() {} };
       const context = createContext({
         messages, language: 'it', view: 'hse', siteId: 'site-1',
-        session: { user: { id: 'user-1' }, roles: [{ site_id: 'site-1', role: siteRole }] },
+        session: { user: { id: 'user-1' }, roles: [{ site_id: 'site-1', role: siteRole }],
+          ...(modules ? { modules: { 'site-1': modules } } : {}) },
         state: {}, offline: false, navigator: { onLine: true }, columnFiltersOn: false, coreFilters: {},
         hseView: 'register', hseAssetDetail: { id: '', expanded: new Set() },
         visibleModules, corePermissions,
@@ -258,7 +259,7 @@ test('HSE capability exclusion (S5)', async t => {
       runInContext(modulesFragment, context);
       runInContext(renderer, context);
       runInContext('renderCore()', context);
-      return { calls, html: main.html, visible: runInContext('moduleVisible("hse")', context) };
+      return { calls, html: main.html, visible: runInContext('moduleVisible("hse")', context), context };
     };
     for (const siteRole of ['owner', 'demo_user']) {
       const denied = run(siteRole);
@@ -267,6 +268,26 @@ test('HSE capability exclusion (S5)', async t => {
       assert.ok(denied.html.includes(messages.it.hseOutOfScope), `${siteRole} shows the exclusion notice`);
       assert.ok(denied.html.includes(messages.it.hseOutOfScopeHint), `${siteRole} shows the exclusion hint`);
       assert.doesNotMatch(denied.html, /view-toggle/);
+      // A session map that carries the shipped hse:false denies the view the
+      // same way, for owner and demo alike.
+      const sessionDenied = run(siteRole, Object.fromEntries(MODULES.map(module => [module, module !== 'hse'])));
+      assert.equal(sessionDenied.visible, false, `${siteRole} with session map`);
+      assert.deepEqual(sessionDenied.calls, [], `${siteRole} with session map requests no data`);
+      assert.ok(sessionDenied.html.includes(messages.it.hseOutOfScope), `${siteRole} with session map shows the notice`);
+    }
+    // A future re-activation (the lift the browser regressions perform) grants
+    // hse in the session again: the shell follows the session map, the view
+    // loads its resources and no exclusion notice replaces the data. This is
+    // the C03 regression path.
+    for (const siteRole of ['owner', 'demo_user']) {
+      const lifted = run(siteRole, Object.fromEntries(MODULES.map(module => [module, true])));
+      assert.equal(lifted.visible, true, `${siteRole} lifted: moduleVisible('hse')`);
+      assert.deepEqual(lifted.calls, ['hse'], `${siteRole} lifted requests the register`);
+      assert.ok(!lifted.html.includes(messages.it.hseOutOfScope), `${siteRole} lifted shows no exclusion notice`);
+      // The overlay respects the per-role base: the owner keeps registry, the
+      // demo suppression survives the session map.
+      assert.equal(runInContext('siteModules("site-1").registry', lifted.context),
+        siteRole === 'demo_user' ? false : true, `${siteRole} registry`);
     }
   });
 });
