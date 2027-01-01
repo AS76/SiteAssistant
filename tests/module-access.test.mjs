@@ -196,8 +196,15 @@ test('member module access: repository and HTTP', async t => {
     const f = await fixture();
     for (const module of ['deviations', 'progress', 'bookings', 'wbs', 'impacts']) {
       await save(f, module);
-      error(await get(`/api/dashboard?site_id=${f.site.id}`), 403, 'MODULE_FORBIDDEN');
-      if (module !== 'impacts') error(await get(`/api/report?site_id=${f.site.id}`), 403, 'MODULE_FORBIDDEN');
+      if (module === 'impacts') {
+        // S2: the optional impacts module no longer gates the dashboard or the report.
+        const dash = await get(`/api/dashboard?site_id=${f.site.id}`);
+        assert.equal(dash.status, 200);
+        assert.equal(dash.body.claims, null);
+      } else {
+        error(await get(`/api/dashboard?site_id=${f.site.id}`), 403, 'MODULE_FORBIDDEN');
+        error(await get(`/api/report?site_id=${f.site.id}`), 403, 'MODULE_FORBIDDEN');
+      }
       await save(f, module, true);
     }
     for (const module of ['tasks', 'diary', 'tools', 'certifications']) await save(f, module);

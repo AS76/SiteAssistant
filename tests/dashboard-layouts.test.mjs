@@ -259,6 +259,32 @@ test('overview keeps the saved panel order inside each column instead of re-sort
   assert.ok(at('progress_by_section') < at('journal_today'));
 });
 
+test('overview hides the claims KPIs when the dashboard payload has no claims', () => {
+  const context = overviewContext();
+  const target = { innerHTML: '', dataset: {}, setAttribute() {} };
+  // The payload of a site without the impacts module: the core sections are
+  // present, but the payload carries no claims.
+  const data = { deviations: [], progress: [], hours: [], workDays: [], hoursCoverage: null };
+  context.renderOverviewWidgets(target, ['kpi_open_claims', 'kpi_settled_claims', 'kpi_booked_hours'], data);
+  const html = target.innerHTML;
+  assert.equal(html.includes('data-widget="kpi_open_claims"'), false, 'the open claims KPI is hidden');
+  assert.equal(html.includes('data-widget="kpi_settled_claims"'), false, 'the settled claims KPI is hidden');
+  assert.ok(html.includes('data-widget="kpi_booked_hours"'), 'the other KPIs stay');
+});
+
+test('overview renders the claims KPIs when the payload carries claims', () => {
+  const context = overviewContext();
+  const target = { innerHTML: '', dataset: {}, setAttribute() {} };
+  const data = { deviations: [], progress: [], hours: [], workDays: [], hoursCoverage: null,
+    claims: { open: null, settled: null, coverage: {
+      open: { known: 0, total: 0 }, settled: { known: 0, total: 0 },
+    } } };
+  context.renderOverviewWidgets(target, ['kpi_open_claims', 'kpi_settled_claims'], data);
+  const html = target.innerHTML;
+  assert.ok(html.includes('data-widget="kpi_open_claims"'), 'the open claims KPI renders');
+  assert.ok(html.includes('data-widget="kpi_settled_claims"'), 'the settled claims KPI renders');
+});
+
 test('assistant cost panel leaves Loading after both overview renders', async () => {
   const usage = { month: '2026-11', estimated_cost_usd: 1.5, requests: 2, unpriced_requests: 0,
     status: 'normal', thresholds_usd: { warning: 10, critical: 18, blocked: 25 } };

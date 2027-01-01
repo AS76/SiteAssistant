@@ -40,8 +40,11 @@ const PROBES = [
 
 // The modules each probe requires. A probe answers 200 only when every gate
 // module is granted; otherwise the route answers 403 MODULE_FORBIDDEN.
+// The dashboard core is the always-on site family: the optional impacts
+// module no longer gates the dashboard (S2), so only the impacts probe
+// itself is gated by it.
 const GATES = {
-  dashboard: ['overview', 'deviations', 'progress', 'bookings', 'wbs', 'impacts'],
+  dashboard: ['overview', 'deviations', 'progress', 'bookings', 'wbs'],
   report: ['overview', 'deviations', 'progress', 'bookings', 'wbs'],
   'reporting/overview': ['reporting'],
   'exceptions (site)': [],
@@ -58,8 +61,8 @@ const GATES = {
   'attachments (task)': ['tasks'],
 };
 
-// The expected status maps are the baseline: they will be updated in the
-// S2–S5 slices.
+// The expected status maps are the baseline; S2 updated the dashboard
+// expectations (the optional impacts module no longer gates the dashboard).
 const PRESET_EXPECTED = {
   minimal: {
     dashboard: 403, report: 403, 'reporting/overview': 403, 'exceptions (site)': 200,
@@ -150,8 +153,9 @@ test('minimal cases: dashboard, report, reporting/overview and exceptions under 
   await baselineData(context, site);
   const read = async path => context.request(path, { cookie: context.auth.cookies.editor });
   // The core endpoints of the dashboard/report family require modules the minimal
-  // preset does not grant (deviations, progress, bookings, wbs, impacts and the
-  // reporting scope), so they answer 403 MODULE_FORBIDDEN.
+  // preset does not grant (deviations, progress, bookings, wbs and the
+  // reporting scope), so they answer 403 MODULE_FORBIDDEN. The optional impacts
+  // module is not required by the dashboard or the report (S2).
   for (const path of [`/api/dashboard?site_id=${site.id}`, `/api/report?site_id=${site.id}`, '/api/reporting/overview']) {
     const response = await read(path);
     assert.equal(response.status, 403);
@@ -160,6 +164,43 @@ test('minimal cases: dashboard, report, reporting/overview and exceptions under 
   // The exceptions area has no module gate: it stays reachable.
   const exceptions = await read(`/api/exceptions?site_id=${site.id}`);
   assert.equal(exceptions.status, 200);
+});
+
+test('dashboard and report run without the optional impacts module', async t => {
+  const context = await baselineContext(t);
+  const site = await baselineSite(context, 'full');
+  await baselineData(context, site);
+  // Deny only impacts for the editor: the core modules stay granted, and
+  // cost impact rows exist but must not be read by the dashboard.
+  await saveModuleAccess(context.db, { siteId: site.id, memberId: context.auth.users.editor.id,
+    module: 'impacts', allowed: false }, context.auth.users.owner);
+  for (const id of [randomUUID(), randomUUID()]) {
+    await context.db.run(`INSERT INTO cost_impacts (id, site_id, title, status, created_by, created_at)
+      VALUES (?, ?, 'Synthetic impact', 'open', ?, '2026-01-01T00:00:00.000Z')`, id, site.id, context.auth.users.owner.id);
+  }
+  const read = async path => context.request(path, { cookie: context.auth.cookies.editor });
+  // The dashboard answers 200 without the claims section: no error and no invented data.
+  const dash = await read(`/api/dashboard?site_id=${site.id}`);
+  assert.equal(dash.status, 200);
+  assert.equal(dash.body.claims, null);
+  assert.ok(Array.isArray(dash.body.progress));
+  assert.ok(Array.isArray(dash.body.deviations));
+  assert.equal((await read(`/api/cost-impacts?site_id=${site.id}`)).status, 403);
+  // The report does not require impacts and has no claims section.
+  const report = await read(`/api/report?site_id=${site.id}`);
+  assert.equal(report.status, 200);
+  assert.equal(report.body.claims, undefined);
+  // With impacts granted again the claims section is present, same as today.
+  await saveModuleAccess(context.db, { siteId: site.id, memberId: context.auth.users.editor.id,
+    module: 'impacts', allowed: true }, context.auth.users.owner);
+  const withClaims = await read(`/api/dashboard?site_id=${site.id}`);
+  assert.equal(withClaims.status, 200);
+  assert.deepEqual(withClaims.body.claims.coverage, {
+    claimed: { known: 0, total: 2 }, settled: { known: 0, total: 2 }, open: { known: 0, total: 2 },
+  });
+  assert.equal(withClaims.body.claims.claimed, null);
+  assert.equal(withClaims.body.claims.settled, null);
+  assert.equal(withClaims.body.claims.open, null);
 });
 
 test('attachments follow the parent module', async t => {
