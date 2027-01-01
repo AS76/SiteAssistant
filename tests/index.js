@@ -39,6 +39,7 @@ import './invitation-acceptance.test.mjs';
 import './invitation-governance.test.mjs';
 import './invitation-ledger-schema.test.mjs';
 import './invitation-issue-gate.test.mjs';
+import './invitation-ledger-retention.test.mjs';
 import './access-expiry-enforcement.test.mjs';
 import './public-url-diagnostics.test.mjs';
 import './roles-demo-user.test.mjs';
