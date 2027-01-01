@@ -7235,6 +7235,13 @@ function localizeLogin(form) {
   main.querySelectorAll('[data-login-href]').forEach(element => {
     element.href = { privacy: `/privacy?lang=${language}`, cookie: `/cookie-policy?lang=${language}`, conditions: `/condizioni?lang=${language}`, contact: contactHref() }[element.dataset.loginHref] || element.href;
   });
+  // The monitor subtitle is composed from the operational day and the shift
+  // label rather than from a message key: recompute it so the localized
+  // date and shift label follow the language switch.
+  main.querySelectorAll('.monitor-shift-sub').forEach(element => {
+    const { date, shift } = operationalDay();
+    element.textContent = `${dateLabel(date)} · ${t(shift)}`;
+  });
   if (!form) return;
   form.querySelector('.password-toggle').setAttribute('aria-label',
     t(form.elements.password.type === 'password' ? 'showPassword' : 'hidePassword'));

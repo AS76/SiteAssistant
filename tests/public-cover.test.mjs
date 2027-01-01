@@ -40,7 +40,7 @@ const COVER_LABELS = ['heroPreview', 'login'];
 // that markup so the real template wiring is what the localizer receives.
 function coverMain() {
   let html = '';
-  const texts = new Map(), labels = new Map(), hrefs = new Map();
+  const texts = new Map(), labels = new Map(), hrefs = new Map(), shiftSubs = [];
   return {
     clientMessagesDirty: false, clientMessagesScope: '',
     setAttribute() {}, focus() {},
@@ -48,7 +48,7 @@ function coverMain() {
     get innerHTML() { return html; },
     set innerHTML(value) {
       html = value;
-      texts.clear(); labels.clear(); hrefs.clear();
+      texts.clear(); labels.clear(); hrefs.clear(); shiftSubs.length = 0;
       for (const match of value.matchAll(/<[^>]*\sdata-login-text="([^"]+)"[^>]*>([^<]*)</g)) {
         texts.set(match[1], { dataset: { loginText: match[1] }, textContent: match[2] });
       }
@@ -62,15 +62,20 @@ function coverMain() {
       for (const match of value.matchAll(/<[^>]*\sdata-login-href="([^"]+)"[^>]*>/g)) {
         hrefs.set(match[1], { dataset: { loginHref: match[1] }, href: /href="([^"]*)"/.exec(match[0])?.[1] });
       }
+      for (const match of value.matchAll(/<span class="monitor-shift-sub num">([^<]*)<\/span>/g)) {
+        shiftSubs.push({ textContent: match[1] });
+      }
     },
     querySelectorAll(selector) {
       if (selector === '[data-login-text]') return [...texts.values()];
       if (selector === '[data-login-aria]') return [...labels.values()];
       if (selector === '[data-login-href]') return [...hrefs.values()];
+      if (selector === '.monitor-shift-sub') return shiftSubs;
       throw new Error(`unexpected selector: ${selector}`);
     },
     text(key) { return texts.get(key)?.textContent; },
     label(key) { return labels.get(key)?.attributes['aria-label']; },
+    shiftSubText() { return shiftSubs[0]?.textContent; },
   };
 }
 
@@ -122,7 +127,8 @@ function coverUi({ language = 'it', hash = '', view = 'today', width = 390, valu
     location,
     localStorage: { setItem() {}, getItem: () => null },
     setTimeout: () => 0, clearTimeout() {}, Date: { now: () => 0 },
-    operationalDay: () => ({ date: '2026-12-12', shift: 'day' }), dateLabel: value => value,
+    operationalDay: () => ({ date: '2026-12-12', shift: 'night' }),
+    dateLabel: value => new Intl.DateTimeFormat(context.language === 'it' ? 'it-IT' : 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(`${value}T12:00:00`)),
     $: selector => ({ '#main': main, '#login-form': form, '#login-panel': panel, '#language': languageButton,
       '#modal': { open: false } })[selector],
     t: key => messages[context.language][key],
@@ -170,6 +176,18 @@ test('the public cover localizes in place when the language switches, keeping th
   assert.equal(ui.context.language, 'it');
   for (const key of COVER_TEXT.hero) assert.equal(ui.main.text(key), messages.it[key], `back to it: ${key}`);
   assert.equal(ui.form.elements.email.value, 'synthetic@example.invalid');
+});
+
+test('the monitor shift subtitle recomputes the localized date and shift on the language switch', () => {
+  const ui = coverUi({ values: {} });
+  ui.run('render()');
+  // The operational day is pinned at 2026-12-12 with the night shift.
+  assert.equal(ui.main.shiftSubText(), `12 dic 2026 · ${messages.it.night}`);
+  ui.languageButton.click();
+  assert.equal(ui.context.language, 'en');
+  assert.equal(ui.main.shiftSubText(), `12 Dec 2026 · ${messages.en.night}`);
+  ui.languageButton.click();
+  assert.equal(ui.main.shiftSubText(), `12 dic 2026 · ${messages.it.night}`);
 });
 
 test('the language switch never reloads the page or drops the draft', () => {
