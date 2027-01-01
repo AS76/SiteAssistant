@@ -12,6 +12,11 @@ import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
 import { assertUpgrade } from './helpers/migrations.mjs';
+// S5 keeps the hse domain logic in the codebase while denying it at the grant
+// level; this suite lifts the exclusion for the process to keep covering that
+// logic (see tests/helpers/exclusion.mjs).
+import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
+liftExcludedCapabilities();
 
 const expectedReferences = {
   it_lifting: ['Allegato VII', 'DA VERIFICARE'],

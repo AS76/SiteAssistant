@@ -14,6 +14,11 @@ import { saveModuleAccess } from '../server/module-access.mjs';
 import { createServer } from '../server/http.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { assertUpgrade } from './helpers/migrations.mjs';
+// S5 keeps the hse domain logic in the codebase while denying it at the grant
+// level; this suite lifts the exclusion for the process to keep covering that
+// logic (see tests/helpers/exclusion.mjs).
+import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
+liftExcludedCapabilities();
 
 // Same in-process PostgreSQL adapter as the HSE suite; no database service required.
 async function database(t, driver, initialize = true) {

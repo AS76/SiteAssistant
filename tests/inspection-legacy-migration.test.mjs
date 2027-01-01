@@ -13,6 +13,11 @@ import { migrate } from '../server/migrations/index.mjs';
 import { createSite } from '../server/repository.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { SqliteStorage } from '../server/storage/sqlite.mjs';
+// S5 keeps the hse domain logic in the codebase while denying it at the grant
+// level; this suite lifts the exclusion for the process to keep covering that
+// logic (see tests/helpers/exclusion.mjs).
+import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
+liftExcludedCapabilities();
 
 const AT = '2026-01-31T12:00:00.000Z';
 const SOURCE = 'legacy_migration_cli';

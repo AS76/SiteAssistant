@@ -33,7 +33,7 @@ Per il significato dei ruoli e della tabella **Accessi per modulo** vedi [Utenti
 | Impatti economici | `impacts` | Disponibile (Standard, Completo) | Creazione e aggiornamento degli importi solo via API; in interfaccia restano consultazione e chiusura con esito | `v0.2.0` |
 | Attrezzature | `tools` | Disponibile (Standard, Completo) | Eliminazione logica: la riga sparisce dalle viste ma resta nel registro di audit | `v0.2.0` |
 | Abilitazioni e formazione | `certifications` | Disponibile · per ruolo | Leggono owner, editor e verifier, il viewer non consulta; la categoria «visita medica» è esclusa; eliminazione logica | `v0.2.0` |
-| HSE | `hse` | Disponibile · per ruolo | Leggono owner, editor e verifier, scrivono owner ed editor; nessun dato sanitario: le persone coinvolte sono solo un numero; eliminazione logica | `v0.2.0` |
+| HSE | `hse` | Esclusa in questa versione | Fuori dal perimetro iniziale: nessun preset, concessione o ruolo la attiva; tutti gli endpoint rispondono `403 MODULE_FORBIDDEN`; i dati esistenti restano conservati | `v0.2.0` |
 | Logistica | `logistics` | Modulo stretto | Niente eliminazione di ordini, colli, spedizioni e ricezioni; la vista richiede la connessione | `v0.2.0` |
 | Stato importazioni | `reporting` | Disponibile (Standard, Completo) | Sola lettura; richiede un database di reporting configurato sul server e non legge i moduli del cantiere | `v0.2.0` |
 | Nominativi e ore individuali | `workforce_names` | Modulo stretto | Senza modulo si vedono solo i totali per impresa, giorno o periodo e non si seleziona il dipendente in Abilitazioni e formazione | `v0.2.0` |

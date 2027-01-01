@@ -43,6 +43,8 @@ Permissions in SiteAssistant are **per site**, not global: the same person can b
 | Create cost impacts — API only | Yes | Yes | Yes | No |
 | Move or close a cost impact | Yes | No | Yes | No |
 
+> **HSE not in this release.** The HSE register, assets and inspections rows describe a feature **outside the initial scope** of this release: no role can use it and no preset or grant enables it. See [HSE](../../moduli/hse/). Certifications & training stays included, with the medical category excluded; legally valid certification management remains out of scope.
+
 \* Only if designated verifier of the task, and never on their own work. An owner can verify tasks they are not the designated verifier of, but cannot verify what they executed themselves. A task assigned with a free name, with no linked account, can be reviewed by owners only.
 
 A verifier declares progress only for the items in the "own activities" perimeter, derived at read time from the member–employee link and the assigned crew: without a link or without a crew the perimeter is empty. The author of a declaration can never verify it, owners included. See [REST API](../../riferimento/api/).

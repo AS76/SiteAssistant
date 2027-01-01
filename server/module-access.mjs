@@ -9,6 +9,14 @@ export const MODULES = Object.freeze([
 ]);
 const alwaysAllowed = new Set(['sites', 'overview']);
 const strictModules = new Set(['logistics', 'workforce_names', 'workforce_presence', 'documents', 'quality']);
+// S5 (G1): capabilities outside the initial scope. The exclusion is enforced at
+// the effective-grant level, after presets and stored explicit rows, so no
+// preset, no per-member decision and no owner or demo role can activate an
+// excluded module. Stored member_module_access rows and the underlying data
+// stay in the database but remain inert, and the owner can no longer write new
+// rows for the module. The mechanism is reversible by construction: removing
+// the module from this set restores the previous behavior with no migration.
+export const excludedModules = new Set(['hse']);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid = () => { throw new RepositoryError(400, 'Invalid member module access.', 'ACCESS_INVALID'); };
 const isAllowed = value => value !== false && value !== 0;
@@ -40,6 +48,10 @@ const rowGranted = (row, module) => row?.allowed === null || row?.allowed === un
 
 export async function moduleAllowed(db, siteId, user, module) {
   if (!user?.id || !MODULES.includes(module)) return false;
+  // The exclusion precedes every lookup: an excluded module is denied before
+  // the membership row is even read, and the shadow comparison observes
+  // nothing for it.
+  if (excludedModules.has(module)) return false;
   // s.* keeps a schema that predates 086 readable while the migration rolls out.
   const row = await db.get(`SELECT m.role, a.allowed, s.* FROM accessible_site_members m
     JOIN sites s ON s.id = m.site_id
@@ -74,8 +86,10 @@ export async function listModuleAccess(db, { siteId }, user) {
     WHERE a.site_id = ? AND (NOT requester.demo_sandbox OR a.user_id = requester.id)`, user.id, site);
   return { members: members.map(member => ({ ...member, modules: Object.fromEntries(MODULES.map(module => {
     const row = rows.find(row => row.user_id === member.user_id && row.module === module);
-    return [module, allModules(member.role) || alwaysAllowed.has(module) ||
-      (row ? moduleGranted(module, row.allowed) : presetAllows(preset, module))];
+    // Excluded modules always read false: an owner or demo bypass never
+    // re-activates them, and stored rows stay inert in the display too.
+    return [module, !excludedModules.has(module) && (allModules(member.role) || alwaysAllowed.has(module) ||
+      (row ? moduleGranted(module, row.allowed) : presetAllows(preset, module)))];
   })) })) };
 }
 
@@ -96,10 +110,10 @@ export async function ownModuleAccess(db, user) {
     let modules = bySite.get(row.site_id);
     if (!modules) {
       modules = Object.fromEntries(MODULES.map(module => [module,
-        allModules(row.role) || alwaysAllowed.has(module) || presetAllows(row.module_preset, module)]));
+        !excludedModules.has(module) && (allModules(row.role) || alwaysAllowed.has(module) || presetAllows(row.module_preset, module))]));
       bySite.set(row.site_id, modules);
     }
-    if (row.module) modules[row.module] = moduleGranted(row.module, row.allowed);
+    if (row.module && !excludedModules.has(row.module)) modules[row.module] = moduleGranted(row.module, row.allowed);
   }
   return Object.fromEntries(bySite);
 }
@@ -118,7 +132,8 @@ export async function saveModuleAccess(db, { siteId, memberId, module, allowed }
     // Share the site lock with role changes, so membership is stable during the upsert.
     await tx.run('UPDATE sites SET id = id WHERE id = ?', site);
     await requireRole(tx, site, user, ['owner']);
-    if (typeof memberId !== 'string' || !uuid.test(memberId) || !MODULES.includes(module) || typeof allowed !== 'boolean') invalid();
+    if (typeof memberId !== 'string' || !uuid.test(memberId) || !MODULES.includes(module)
+      || excludedModules.has(module) || typeof allowed !== 'boolean') invalid();
     const member = memberId.toLowerCase();
     const membership = await tx.get('SELECT role FROM accessible_site_members WHERE site_id = ? AND user_id = ?', site, member);
     if (!membership || (!allowed && (alwaysAllowed.has(module) || allModules(membership.role)))) invalid();

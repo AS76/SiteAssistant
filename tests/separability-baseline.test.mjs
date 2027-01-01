@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from '../server/http.mjs';
 import { createSite, createTask, updateSiteAssistant } from '../server/repository.mjs';
-import { saveModuleAccess, MODULES, moduleAllowed } from '../server/module-access.mjs';
+import { saveModuleAccess, MODULES, moduleAllowed, excludedModules } from '../server/module-access.mjs';
 import { navHubs } from '../app/domain.mjs';
 import { chat } from '../server/assistant.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
@@ -83,7 +83,10 @@ const PRESET_EXPECTED = {
 
 // The modules a single-module denial can target: overview and sites are
 // always allowed and cannot be denied.
-const DENIABLE_MODULES = MODULES.filter(module => module !== 'overview' && module !== 'sites');
+// S5: the excluded module can no longer receive member-access rows at all, so
+// it leaves the single-module-disabled matrix; its always-403 behavior is
+// pinned by tests/hse-exclusion.test.mjs.
+const DENIABLE_MODULES = MODULES.filter(module => module !== 'overview' && module !== 'sites' && !excludedModules.has(module));
 
 async function baselineContext(t) {
   const { db, close } = await openTestDb();

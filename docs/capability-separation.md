@@ -2,6 +2,8 @@
 
 Status: design note (English). Scope: documentation only. This slice does not change code, schema, tests or workflow.
 
+**S5 update (enforcement):** the exclusion of the G1 out-of-scope capabilities is now effective at the grant level: `excludedModules` in `server/module-access.mjs` denies `hse` to every preset, grant and role, and the interface carries no navigation entry. The real mechanism, the affected transversal surfaces and the reversibility path are recorded in `docs/separability-baseline.md` ("Excluded capabilities (S5)"). Certifications (non-medical) and the operational workforce modules stay admitted, per G1.
+
 Sources: G1 decision record (1/1/2027) and CONSOLIDATION-PLAN.md §S4 (internal planning documents, not part of this repository).
 
 Method and evidence rules:

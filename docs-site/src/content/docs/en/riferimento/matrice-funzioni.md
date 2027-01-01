@@ -33,7 +33,7 @@ For the meaning of roles and of the **Module access** table see [Users and roles
 | Cost impacts | `impacts` | Available (Standard, Full) | Creation and amount updates are API-only; the interface keeps consultation and closure with an outcome | `v0.2.0` |
 | Tools | `tools` | Available (Standard, Full) | Logical deletion: the row disappears from the views but stays in the audit register | `v0.2.0` |
 | Certifications & training | `certifications` | Available · per role | Owners, editors and verifiers read, viewers do not; the "medical visit" category is excluded; logical deletion | `v0.2.0` |
-| HSE | `hse` | Available · per role | Owners, editors and verifiers read, owners and editors write; no health data: people involved are only a number; logical deletion | `v0.2.0` |
+| HSE | `hse` | Excluded in this release | Outside the initial scope: no preset, grant or role enables it; every endpoint answers `403 MODULE_FORBIDDEN`; existing data stays stored | `v0.2.0` |
 | Logistics | `logistics` | Strict module | No deletion of purchase orders, packages, shipments and receipts; the view needs a connection | `v0.2.0` |
 | Import status | `reporting` | Available (Standard, Full) | Read-only; requires a reporting database configured on the server and does not read the site modules | `v0.2.0` |
 | Names and individual hours | `workforce_names` | Strict module | Without the module only totals by company, day or period are visible and the employee cannot be selected in Certifications & training | `v0.2.0` |

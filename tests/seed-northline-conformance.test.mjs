@@ -28,6 +28,11 @@ import { apply, plan } from '../server/seed-northline.mjs';
 import { createServer } from '../server/http.mjs';
 import { MemoryObjectStorage } from './helpers/object-storage.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
+// S5 keeps the hse domain logic in the codebase while denying it at the grant
+// level; this suite lifts the exclusion for the process to keep covering that
+// logic (see tests/helpers/exclusion.mjs).
+import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
+liftExcludedCapabilities();
 
 const SITE_CODES = ['NL-IT-01', 'NL-UK-01'];
 

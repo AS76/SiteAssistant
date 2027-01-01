@@ -10,6 +10,11 @@ import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
 import { attachTaskEvidence, MemoryObjectStorage } from './helpers/object-storage.mjs';
+// S5 keeps the hse domain logic in the codebase while denying it at the grant
+// level; this suite lifts the exclusion for the process to keep covering that
+// logic (see tests/helpers/exclusion.mjs).
+import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
+liftExcludedCapabilities();
 
 const PASSWORD = 'Synthetic-test-password!';
 const start = '2030-02-01T09:00:00.000Z';

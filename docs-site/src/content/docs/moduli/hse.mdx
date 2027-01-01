@@ -5,6 +5,10 @@ description: Registro di near miss, infortuni e osservazioni di cantiere, senza 
 
 import Shot from '../../../components/Shot.astro';
 
+## HSE non è in questa versione
+
+La funzionalità descritta in questa pagina è **esclusa dal perimetro iniziale** di questa versione: la vista non compare nella navigazione e nessun ruolo può attivarla, nemmeno l'amministratore del cantiere. Tutti gli endpoint dell'area rispondono `403 MODULE_FORBIDDEN`. Le righe eventualmente presenti restano conservate nel database, così come le voci di audit, senza alcuna cancellazione. La pagina resta come riferimento della funzionalità non attiva.
+
 La vista **HSE** è il registro degli eventi di salute e sicurezza del cantiere selezionato: near miss, infortuni e osservazioni. Ogni riga registra un fatto — data, tipo, gravità, luogo, numero di persone coinvolte e misure adottate — non le persone.
 
 La vista ha due schermate: il **Registro** degli eventi, descritto qui sotto, e le **Ispezioni**, l'elenco dei soggetti da ispezionare con l'ultima ispezione, la prossima scadenza e lo stato. Dall'elenco si apre la **scheda di un soggetto**, con lo stato, lo storico delle ispezioni e i singoli controlli, e da lì owner ed editor registrano una nuova ispezione. Vedi [La vista Ispezioni](#la-vista-ispezioni), [Aprire un soggetto](#aprire-un-soggetto-stato-storico-e-controlli) e [Registrare un'ispezione](#registrare-unispezione).

@@ -16,6 +16,11 @@ import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openSqliteTestDb, openTestDb } from './helpers/db.mjs';
 import { provisionDemoFixture, withDemoEnvironment } from './helpers/demo-seed.mjs';
 import { wbsDatabase } from './helpers/wbs.mjs';
+// S5 keeps the hse domain logic in the codebase while denying it at the grant
+// level; this suite lifts the exclusion for the process to keep covering that
+// logic (see tests/helpers/exclusion.mjs).
+import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
+liftExcludedCapabilities();
 
 async function pgliteDatabase() {
   const pg = new PGlite();

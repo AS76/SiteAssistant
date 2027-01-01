@@ -5,7 +5,7 @@ import { createServer } from '../server/http.mjs';
 import {
   assignRole, createSite, createTask, createDiary, effectivePermissions, setOverride, updateSiteAssistant,
 } from '../server/repository.mjs';
-import { MODULES, moduleAllowed, listModuleAccess } from '../server/module-access.mjs';
+import { MODULES, moduleAllowed, listModuleAccess, excludedModules } from '../server/module-access.mjs';
 import { createTool } from '../server/tools.mjs';
 import { createCertification } from '../server/certifications.mjs';
 import { chat } from '../server/assistant.mjs';
@@ -60,7 +60,8 @@ test('member module access: repository and HTTP', async t => {
   await t.test('strict modules require explicit grants, other existing modules are allowed without rows', async () => {
     const f = await fixture();
     for (const role of ['editor', 'viewer']) {
-      for (const module of MODULES) assert.equal(await moduleAllowed(db, f.site.id, users[role], module), !strictModules.includes(module));
+      // S5: the excluded hse module reads false for every role and preset.
+      for (const module of MODULES) assert.equal(await moduleAllowed(db, f.site.id, users[role], module), !strictModules.includes(module) && !excludedModules.has(module));
       assert.equal((await get(`/api/tasks?site_id=${f.site.id}`, role)).status, 200);
     }
     const body = { siteId: f.site.id, title: 'Synthetic write', executor: 'Executor', verifier: 'Reviewer' };
@@ -134,7 +135,7 @@ test('member module access: repository and HTTP', async t => {
       const member = matrix.body.members.find(member => member.user_id === users[role].id);
       assert.equal(member.email, users[role].email); assert.equal(member.name, users[role].name); assert.equal(member.role, role);
       assert.deepEqual(Object.keys(member.modules), MODULES);
-      for (const module of MODULES) assert.equal(member.modules[module], role === 'owner' || (!strictModules.includes(module) && !(role === 'editor' && module === 'tasks')));
+      for (const module of MODULES) assert.equal(member.modules[module], !excludedModules.has(module) && (role === 'owner' || (!strictModules.includes(module) && !(role === 'editor' && module === 'tasks'))));
     }
     await db.run('UPDATE member_module_access SET updated_at = ? WHERE id = ?', '2020-01-01T00:00:00.000Z', before.id);
     assert.equal((await save(f, 'tasks', true)).status, 200);
@@ -277,7 +278,9 @@ test('member module access: repository and HTTP', async t => {
     await db.run("UPDATE site_members SET role = 'owner' WHERE site_id = ? AND user_id = ?", f.site.id, users.editor.id);
     assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'tasks'), true);
     const matrix = await listModuleAccess(db, { siteId: f.site.id }, users.owner);
-    assert.ok(Object.values(matrix.members.find(m => m.user_id === users.editor.id).modules).every(Boolean));
+    // S5: the excluded module stays false even for the owner role.
+    assert.ok(Object.entries(matrix.members.find(m => m.user_id === users.editor.id).modules)
+      .every(([module, value]) => excludedModules.has(module) ? value === false : Boolean(value)));
     await db.run('DELETE FROM site_members WHERE site_id = ? AND user_id = ?', f.site.id, users.viewer.id);
     assert.equal(await moduleAllowed(db, f.site.id, users.viewer, 'overview'), false);
     // The membership row is gone (F-22): the answer is the one for a site that does not exist.
@@ -328,8 +331,8 @@ test('member module access: repository and HTTP', async t => {
       created.body.id, users.editor.id, 'editor');
     for (const module of MODULES) {
       const expected = ['overview', 'sites', 'tasks', 'diary'].includes(module);
-      assert.equal(await moduleAllowed(db, created.body.id, users.editor, module), expected, `minimal ${module}`);
-      assert.equal(await moduleAllowed(db, created.body.id, users.owner, module), true, `owner ${module}`);
+      assert.equal(await moduleAllowed(db, created.body.id, users.editor, module), expected && !excludedModules.has(module), `minimal ${module}`);
+      assert.equal(await moduleAllowed(db, created.body.id, users.owner, module), !excludedModules.has(module), `owner ${module}`);
     }
     // Always-allowed safety/authz modules stay available and cannot be denied.
     assert.equal((await api('/api/member-access', {
@@ -398,11 +401,12 @@ test('member module access: repository and HTTP', async t => {
     const current = await api(`/api/sites/${f.site.id}/module-preset`, { cookie: cookies.viewer });
     assert.equal(current.status, 200);
     assert.deepEqual(current.body, { site_id: f.site.id, preset: 'standard' });
-    for (const module of MODULES) assert.equal(await moduleAllowed(db, f.site.id, users.editor, module), !strictModules.includes(module));
+    for (const module of MODULES) assert.equal(await moduleAllowed(db, f.site.id, users.editor, module), !strictModules.includes(module) && !excludedModules.has(module));
 
     // Explicit decisions: a denial the preset would grant, and a grant it would deny.
     assert.equal((await save(f, 'diary')).status, 200);
-    assert.equal((await save(f, 'hse', true)).status, 200);
+    // S5: the excluded module cannot be granted any more, not even by the owner.
+    error(await save(f, 'hse', true), 400, 'ACCESS_INVALID');
     const explicit = await db.all('SELECT * FROM member_module_access WHERE site_id = ? ORDER BY module', f.site.id);
 
     assert.equal((await preset(f, 'minimal')).status, 200);
@@ -413,7 +417,7 @@ test('member module access: repository and HTTP', async t => {
     assert.equal((await get('/api/sites', 'owner')).body.find(site => site.id === f.site.id).module_preset, 'minimal');
 
     assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'diary'), false);
-    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'hse'), true);
+    assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'hse'), false);
     assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'deviations'), false);
     assert.equal(await moduleAllowed(db, f.site.id, users.editor, 'tasks'), true);
     error(await get(`/api/deviations?site_id=${f.site.id}`), 403, 'MODULE_FORBIDDEN');
@@ -492,7 +496,8 @@ test('navigation filters only explicit denials, preserves anchors and does not m
   assert.deepEqual(navHubs(modules).map(hub => [hub.id, hub.items]), [
     ['regia', ['today', 'overview']],
     ['execution', ['progress', 'bookings', 'wbs']],
-    ['assurance', ['hse', 'handover', 'areas', 'certifications']],
+    // S5: the excluded hse view has no hub entry in any grant state.
+    ['assurance', ['handover', 'areas', 'certifications']],
     ['logistics', ['places', 'assets', 'tools']],
     ['governance', ['client_messages', 'impacts']],
   ]);

@@ -22,13 +22,15 @@ const icon = key => `<svg data-icon="${key}"></svg>`;
 // The five hubs (D1/D6): domain model
 // ---------------------------------------------------------------------------
 
-test('the five hubs partition the shell views: Assurance has an explicit eight-item exception, no duplicates, no D4 views', () => {
+test('the five hubs partition the shell views: no duplicates, no D4 views, no excluded capability (S5)', () => {
   assert.deepEqual(navHubIds(), ['regia', 'execution', 'assurance', 'logistics', 'governance']);
   const items = NAV_HUBS.flatMap(hub => hub.items);
-  assert.equal(items.length, 28);
-  assert.equal(new Set(items).size, 28);
-  assert.ok(NAV_HUBS.every(hub => hub.items.length <= (hub.id === 'assurance' ? 8 : 6)));
+  assert.equal(items.length, 27);
+  assert.equal(new Set(items).size, 27);
+  assert.ok(NAV_HUBS.every(hub => hub.items.length <= (hub.id === 'assurance' ? 7 : 6)));
   for (const outOfHub of ['sites', 'reporting', 'report']) assert.ok(!items.includes(outOfHub), outOfHub);
+  // S5: the excluded hse view has no hub entry in any grant state.
+  assert.ok(!items.includes('hse'), 'hse');
 });
 
 test('navHubs filters explicit denials, omits emptied hubs and never mutates its input', () => {
@@ -37,7 +39,7 @@ test('navHubs filters explicit denials, omits emptied hubs and never mutates its
   const before = structuredClone(modules);
   assert.deepEqual(navHubs(modules).map(hub => [hub.id, hub.items]), [
     ['regia', ['today', 'overview']],
-    ['assurance', ['hse', 'handover', 'areas', 'certifications']],
+    ['assurance', ['handover', 'areas', 'certifications']],
     ['logistics', ['places', 'assets', 'tools']],
     ['governance', ['client_messages', 'impacts']],
   ]);
@@ -71,7 +73,7 @@ test('the hub bar lists one anchor per hub in hub order and marks a single activ
   const html = renderHubBar({ hubs, activeId: 'execution', t: t('it') });
   const links = [...html.matchAll(/<a href="#([^"]+)" data-hub="([^"]+)"([^>]*)><span>([^<]+)<\/span><\/a>/g)];
   assert.deepEqual(links.map(match => [match[1], match[2]]), [
-    ['today', 'regia'], ['tasks', 'execution'], ['hse', 'assurance'], ['places', 'logistics'], ['client_messages', 'governance'],
+    ['today', 'regia'], ['tasks', 'execution'], ['handover', 'assurance'], ['places', 'logistics'], ['client_messages', 'governance'],
   ]);
   assert.match(html, /<a href="#tasks" data-hub="execution" aria-current="true"><span>Esecuzione<\/span><\/a>/);
   assert.equal((html.match(/aria-current="true"/g) || []).length, 1);
@@ -195,11 +197,13 @@ test('the shell keeps no navigation state: no sa-nav-open, no storage in the pur
 // F-20: the navigation mirrors the real read permission of the role
 // ---------------------------------------------------------------------------
 
-test('F-20: a viewer loses HSE and certifications from every navigation point; the other roles lose nothing', () => {
+test('F-20: a viewer loses certifications from every navigation point; S5 leaves no HSE entry to any role', () => {
   // The filter is the real permission, not a cosmetic hide: the server denies both reads to the viewer.
   assert.equal(corePermissions('viewer').hse, false);
   assert.equal(corePermissions('viewer').certifications, false);
-  const denied = ['hse', 'certifications'];
+  // S5: specialised HSE is outside the initial scope, so the hubs carry no
+  // entry for it in any grant state; the viewer loses certifications by role.
+  const denied = ['certifications'];
   const grants = { quality: true, documents: true, logistics: true, workforce_presence: true, registry: true };
   const links = html => [...html.matchAll(/href="#([^"]+)"/g)].map(match => match[1]);
   const hubs = role => navHubs(grants, role);
@@ -213,8 +217,9 @@ test('F-20: a viewer loses HSE and certifications from every navigation point; t
     + renderMoreMenu({ modules: grants, icon, t: t('it'), role });
   const owner = hubs();
   const assurance = owner.find(hub => hub.id === 'assurance').items;
-  assert.ok(assurance.includes('hse') && assurance.includes('certifications'), 'the model keeps both views');
-  // A viewer member keeps every other link, in the same order, and loses only the two denied views.
+  assert.ok(!assurance.includes('hse'), 'the excluded view has no hub entry');
+  assert.ok(assurance.includes('certifications'), 'the model keeps certifications');
+  // A viewer member keeps every other link, in the same order, and loses only the denied view.
   assert.deepEqual(hubs('viewer'), owner
     .map(hub => ({ ...hub, items: hub.items.filter(item => !denied.includes(item)) }))
     .filter(hub => hub.items.length));
@@ -222,7 +227,6 @@ test('F-20: a viewer loses HSE and certifications from every navigation point; t
   assert.deepEqual(links(desktop('viewer')), links(desktop()).filter(key => !denied.includes(key)));
   assert.deepEqual(links(mobile('viewer')), links(mobile()).filter(key => !denied.includes(key)));
   // A denied view reached by deep link activates no hub for the viewer.
-  assert.equal(hubs('viewer').find(hub => hub.items.includes('hse')), undefined);
   assert.equal(hubs('viewer').find(hub => hub.items.includes('certifications')), undefined);
   // The other roles, and the role-less model used by the owner matrix, are untouched.
   for (const role of ['owner', 'editor', 'verifier', 'demo_user', null, undefined]) {
@@ -270,6 +274,35 @@ test('F-20: a deep link to #hse or #certifications shows the permission page and
   for (const role of ['owner', 'editor', 'verifier', 'demo_user']) {
     assert.deepEqual(run({ view: 'hse', role }).calls, ['hse']);
     assert.deepEqual(run({ view: 'certifications', role }).calls, ['certifications', 'employees', 'certificationsExpiring']);
+  }
+  // S5: the excluded view shows its explicit scope notice whenever the session
+  // module map carries hse:false, for every role, online and offline.
+  const excludedRun = ({ role, offline = false }) => {
+    const calls = [], main = { html: '', insertAdjacentHTML(position, html) { this.html += html; }, setAttribute() {} };
+    const context = createContext({
+      messages, language: 'it', view: 'hse', siteId: 'site-1', session: { user: { id: 'user-1' } },
+      offline, navigator: { onLine: !offline }, columnFiltersOn: false, coreFilters: {}, hseView: 'register',
+      hseAssetDetail: { id: '', expanded: new Set() },
+      $: selector => selector === '#main' ? main : null,
+      heading: () => '<h1>View</h1>', button: () => '',
+      empty: (title, subtitle) => `<p class="empty">${messages.it[title]}${messages.it[subtitle]}</p>`,
+      t: key => messages.it[key], esc: value => String(value ?? ''),
+      moduleVisible: () => false, renderHseViewToggle: () => '<div class="view-toggle"></div>',
+      moduleResources: { hse: ['hse', 'hseAssets'] },
+      coreResource: name => { calls.push(name); return { pending: true, name }; },
+      role: () => role, permissions: () => corePermissions(role),
+    });
+    runInContext(renderer, context);
+    runInContext('renderCore()', context);
+    return { calls, html: main.html };
+  };
+  for (const role of ['owner', 'editor', 'verifier', 'viewer']) for (const offline of [false, true]) {
+    const denied = excludedRun({ role, offline });
+    assert.deepEqual(denied.calls, [], `hse (offline=${offline}) requests no data`);
+    assert.ok(denied.html.includes(messages.it.hseOutOfScope), 'explicit exclusion notice');
+    assert.ok(denied.html.includes(messages.it.hseOutOfScopeHint), 'exclusion hint');
+    assert.doesNotMatch(denied.html, /view-toggle/);
+    assert.ok(!denied.html.includes(messages.it.coreOnlineOnly), 'excluded, not "online only"');
   }
 });
 
@@ -341,6 +374,9 @@ test('every shell view resolves to a non-root manual page in both languages, rep
   const start = source.indexOf('const manualPages = {') + 'const manualPages = '.length;
   const manualPages = new Function(`return (${source.slice(start, source.indexOf('};', start) + 1)});`)();
   const views = new Set([...NAV_HUBS.flatMap(hub => hub.items), 'sites', 'report', 'reporting', 'settings']);
+  // S5: hse keeps its manual page even though no hub lists the view any more;
+  // a deep link to it shows the explicit exclusion notice.
+  views.add('hse');
   assert.deepEqual(Object.keys(manualPages).sort(), [...views].sort());
   for (const [view, path] of Object.entries(manualPages)) {
     for (const language of ['it', 'en']) {

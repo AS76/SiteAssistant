@@ -81,7 +81,7 @@ function ui({ role = 'editor', language = 'it', rows = [asset()], templates = fa
     view: 'hse', hseView: layout, hseAssetFilters: { category: '', status: '' }, hseAssetOrder: 'due',
     reportDate: '2026-11-14', coreFilters: { hse: {} },
     coreCache: new Map([['synthetic-site', new Map([['hseAssets', { data: rows }]])]]),
-    moduleResources: { hse: ['hse', 'hseAssets'] }, api, freshApi: api,
+    moduleResources: { hse: ['hse', 'hseAssets'] }, api, freshApi: api, moduleVisible: () => true,
     permissions: () => corePermissions(role === 'undefined' ? undefined : role),
     offline: false, navigator: { onLine: true }, columnFiltersOn: false,
     currentSite: () => ({ name: 'Synthetic site', code: 'SYN' }),

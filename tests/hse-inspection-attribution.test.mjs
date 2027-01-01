@@ -13,6 +13,11 @@ import { createSite } from '../server/repository.mjs';
 import { writeRegistry } from '../server/site-registry.mjs';
 import { translatePlaceholders } from '../server/storage/pg.mjs';
 import { authFixture } from './helpers/auth.mjs';
+// S5 keeps the hse domain logic in the codebase while denying it at the grant
+// level; this suite lifts the exclusion for the process to keep covering that
+// logic (see tests/helpers/exclusion.mjs).
+import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
+liftExcludedCapabilities();
 
 const occurrence = (recordId, field = 'performer_person') => ({ recordId, field });
 const decisionItem = ({ recordId, field, revision }, decision) => ({ recordId, field, revision, decision });

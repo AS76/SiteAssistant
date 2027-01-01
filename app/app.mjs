@@ -3071,6 +3071,10 @@ function progressBar(value) {
 function renderCore() {
   const deviations = view === 'deviations';
   const inspections = view === 'hse' && hseView === 'inspections';
+  // S5: the session module map carries hse:false for every member, so a deep
+  // link to the excluded view lands on the explicit notice instead of data;
+  // the loader is never invoked because the resources are not visible.
+  const hseExcluded = view === 'hse' && !moduleVisible('hse');
   const summary = view === 'bookings' && !moduleVisible('workforce_names');
   const subjectDetail = inspections && hseAssetDetail.id;
   const tools = (inspections ? '' : button(columnFiltersOn ? 'columnFiltersHide' : 'columnFiltersShow', 'column-filters', `aria-pressed="${columnFiltersOn}"`)) + button('coreRefresh', 'core-reload');
@@ -3083,12 +3087,15 @@ function renderCore() {
     + (view === 'logistics' && purchaseOrderCanWrite() ? button(logisticsView === 'shipments' ? 'shpNew' : logisticsView === 'packages' ? 'pkgNew' : 'poNew', logisticsView === 'shipments' ? 'shp-new' : logisticsView === 'packages' ? 'pkg-new' : 'po-new', '', 'primary') : '')
     + (view === 'tools' && permissions().tools ? button('toolAdd', 'tool-new', '', 'primary') : '')
     + (view === 'certifications' && permissions().certificationWrite && moduleVisible('workforce_names') ? button('certAdd', 'cert-new', '', 'primary') : '')
-    + (view === 'hse' && !inspections && permissions().hseWrite ? button('hseAdd', 'hse-new', '', 'primary') : '')
-    + (subjectDetail ? button('hseAssetBack', 'hse-asset-back') : inspections && permissions().hseWrite ? button('hseAssetAdd', 'hse-asset-new', '', 'primary') : '')
+    + (view === 'hse' && !hseExcluded && !inspections && permissions().hseWrite ? button('hseAdd', 'hse-new', '', 'primary') : '')
+    + (subjectDetail ? button('hseAssetBack', 'hse-asset-back') : !hseExcluded && inspections && permissions().hseWrite ? button('hseAssetAdd', 'hse-asset-new', '', 'primary') : '')
     + tools);
   const target = $(deviations ? '#deviation-content' : '#main');
   // F-20: a read the role does not have is denied online and offline alike:
   // the deep link shows the permission page and no data request is made.
+  // S5: an excluded capability shows its own explicit notice, before the role
+  // check, because no role can activate it.
+  if (hseExcluded) { target.insertAdjacentHTML('beforeend', empty('hseOutOfScope', 'hseOutOfScopeHint')); return; }
   if (view === 'hse' && !permissions().hse) { target.insertAdjacentHTML('beforeend', empty('forbidden', 'hseRestricted')); return; }
   if (view === 'certifications' && !permissions().certifications) { target.insertAdjacentHTML('beforeend', empty('forbidden', 'moduleUnavailableHint')); return; }
   if (view === 'logistics') target.insertAdjacentHTML('beforeend', renderLogisticsViewToggle());

@@ -16,6 +16,11 @@ import { migrate } from '../server/migrations/index.mjs';
 import { authFixture, requestListener } from './helpers/auth.mjs';
 import { isPg, openTestDb, openSqliteTestDb } from './helpers/db.mjs';
 import { assertUpgrade } from './helpers/migrations.mjs';
+// S5 keeps the hse domain logic in the codebase while denying it at the grant
+// level; this suite lifts the exclusion for the process to keep covering that
+// logic (see tests/helpers/exclusion.mjs).
+import { liftExcludedCapabilities } from "./helpers/exclusion.mjs";
+liftExcludedCapabilities();
 
 const legacyReviewFields = { status: 'submitted', revision: 1, supersedes_id: null, superseded_by_id: null,
   submitted_by_id: null, submitted_at: null, reviewed_by_id: null, reviewed_at: null, closed_at: null };

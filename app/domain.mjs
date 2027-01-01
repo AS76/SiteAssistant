@@ -479,10 +479,13 @@ export const TOOL_STATUS_LABELS = Object.freeze({
 // `sites`, `reporting` and `report` lives in exactly one hub: sites stay in
 // the site selector and in the "more" sheet, and reporting is reached from
 // the overview and the settings. No view appears in two hubs.
+// S5: `hse` is excluded from the initial scope (G1), so the hubs carry no
+// entry for it in any preset or grant. The view stays routable in APP_VIEWS:
+// a deep link lands on the explicit exclusion notice instead of data.
 export const NAV_HUBS = Object.freeze([
   Object.freeze({ id: 'regia', label: 'hubRegia', items: Object.freeze(['today', 'exceptions', 'overview', 'lookahead']) }),
   Object.freeze({ id: 'execution', label: 'hubExecution', items: Object.freeze(['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs']) }),
-  Object.freeze({ id: 'assurance', label: 'hubAssurance', items: Object.freeze(['itp', 'wirs', 'quality', 'punch', 'hse', 'handover', 'areas', 'certifications']) }),
+  Object.freeze({ id: 'assurance', label: 'hubAssurance', items: Object.freeze(['itp', 'wirs', 'quality', 'punch', 'handover', 'areas', 'certifications']) }),
   Object.freeze({ id: 'logistics', label: 'hubLogistics', items: Object.freeze(['logistics', 'places', 'assets', 'tools']) }),
   Object.freeze({ id: 'governance', label: 'hubGovernance', items: Object.freeze(['documents', 'correspondence', 'client_messages', 'impacts', 'workforce_presence', 'registry']) }),
 ]);

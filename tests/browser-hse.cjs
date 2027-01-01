@@ -6,7 +6,12 @@ async function run() {
   const { openDb, closeDb } = await import('../server/db.mjs');
   const { createServer } = await import('../server/http.mjs');
   const { seed } = await import('../server/seed.mjs');
+  const { excludedModules } = await import('../server/module-access.mjs');
   const { MemoryObjectStorage } = await import('./helpers/object-storage.mjs');
+  // S5 excludes the hse capability at the grant level; this flow exercises the
+  // hse domain logic that stays in the codebase, so it lifts the exclusion for
+  // this process (tests/hse-exclusion.test.mjs pins the shipped exclusion).
+  excludedModules.delete('hse');
   const db = await openDb(':memory:', { driver: 'sqlite' });
   const storage = new MemoryObjectStorage();
   const server = createServer(db, {
