@@ -25,7 +25,7 @@ Probe list and gate modules:
 
 | Probe | HTTP request | Gate modules | Source |
 | --- | --- | --- | --- |
-| `dashboard` | `GET /api/dashboard?site_id=…` | `overview`, `deviations`, `progress`, `bookings`, `wbs`, `impacts` | `server/dashboard.mjs:42` |
+| `dashboard` | `GET /api/dashboard?site_id=…` | `overview`, `deviations`, `progress`, `bookings`, `wbs` | `server/dashboard.mjs:42-45` |
 | `report` | `GET /api/report?site_id=…` | `overview`, `deviations`, `progress`, `bookings`, `wbs` | `server/report.mjs:8` |
 | `reporting/overview` | `GET /api/reporting/overview` | `reporting` (scope gate) | `server/http.mjs:932`, `server/reporting.mjs:15-17` |
 | `exceptions (site)` | `GET /api/exceptions?site_id=…` | none | `server/http.mjs:912` |
@@ -83,7 +83,7 @@ that answer 403 are exactly those whose gate list contains the denied module:
 | `progress` | `progress`, `dashboard`, `report` |
 | `bookings` | `bookings`, `dashboard`, `report` |
 | `wbs` | `wbs`, `dashboard`, `report` |
-| `impacts` | `impacts`, `dashboard` |
+| `impacts` | `impacts` |
 | `tools` | `tools` |
 | `documents` | `documents` |
 | `reporting` | `reporting/overview` |
@@ -154,8 +154,9 @@ Deep-link and role behavior is not duplicated here: it is covered by
   `presetAllows`.
 - `server/module-access.mjs:55-60` — `requireModule` throws 403
   `MODULE_FORBIDDEN` when the module is not allowed.
-- `server/dashboard.mjs:42` — the dashboard requires `overview`, `deviations`,
-  `progress`, `bookings`, `wbs`, `impacts`.
+- `server/dashboard.mjs:42-45` — the dashboard requires `overview`,
+  `deviations`, `progress`, `bookings`, `wbs`; the optional `impacts` module
+  only gates the claims figures (`claims: null` when it is not granted).
 - `server/report.mjs:8` — the report requires `overview`, `deviations`,
   `progress`, `bookings`, `wbs`.
 - `server/http.mjs:912` — the `/api/exceptions` route has no `requireModule`.

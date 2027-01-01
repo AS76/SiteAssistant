@@ -1968,8 +1968,12 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
       <p>${t('dashAllBooked')}: <strong>${coverage ? number(coverage.appBookedHours) + ' h' : t('coreUnknown')}</strong> · ${period}</p>
       <p>${t('dashOutsideWindow')}: <strong>${coverage ? number(outsideWindow) + ' h' : t('coreUnknown')}</strong></p>
       <p>${source}</p></div>`;
-    kpis.kpi_open_claims = money(data.claims.open);
-    kpis.kpi_settled_claims = money(data.claims.settled);
+    // The claims KPIs are present only when the dashboard payload carries
+    // claims (the impacts module); otherwise the client hides them.
+    if (data.claims) {
+      kpis.kpi_open_claims = money(data.claims.open);
+      kpis.kpi_settled_claims = money(data.claims.settled);
+    }
     const maxHours = Math.max(1, ...weeks.map(row => Math.max(row.appBookedHours, row.sourceWorkTime ?? 0)));
     const panelLink = (href, label) => `<a class="panel-link" href="#${href}">${esc(t(label))}</a>`;
     content.deviations_by_status = panel('dashDeviations', `<div class="dash-donut">${donut(data.deviations, total)}
@@ -1983,10 +1987,15 @@ function renderOverviewWidgets(target, widgets, data, failed = false) {
     content.earned_value = panel('earnedValueTitle', earnedValueSummary(data.earnedValue)
       + `<p class="note">${t('dashEfficiencyCoverage')}</p><p class="note">${source}</p>`);
   }
-  const chosen = widgets.map(id => DASHBOARD_WIDGETS.find(widget => widget.id === id));
+  // The claims KPIs belong to the optional impacts module: when the payload
+  // has no claims (impacts not enabled) they are hidden instead of rendered.
+  const CLAIM_KPI_IDS = ['kpi_open_claims', 'kpi_settled_claims'];
+  const hasClaims = Boolean(data && data.claims);
+  const chosen = widgets.map(id => DASHBOARD_WIDGETS.find(widget => widget.id === id))
+    .filter(widget => widget && (hasClaims || !data || !CLAIM_KPI_IDS.includes(widget.id)));
   const cards = chosen.filter(widget => widget.kind === 'kpi').map(widget => {
     const claim = { kpi_open_claims: 'open', kpi_settled_claims: 'settled' }[widget.id];
-    const coverage = data?.claims.coverage?.[claim];
+    const coverage = data?.claims?.coverage?.[claim];
     const detail = coverage ? `<p class="kpi-foot">${esc(t('dashClaimCoverage').replace('{known}', coverage.known).replace('{total}', coverage.total))}</p>` : '';
     const value = data ? (kpis[widget.id] == null ? t('coreUnknown') : String(kpis[widget.id])) : t(failed ? 'apiError' : 'loading');
     if (widget.id === 'kpi_open_deviations') {

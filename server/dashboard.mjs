@@ -1,4 +1,4 @@
-import { requireModule } from './module-access.mjs';
+import { moduleAllowed, requireModule } from './module-access.mjs';
 // Dashboard figures for the overview. Everything is computed from the application tables,
 // scoped to one site: no caching layer, no rollup tables until the volumes justify them.
 import { RepositoryError, requireRole } from './repository.mjs';
@@ -39,7 +39,10 @@ export async function progressByArea(db, site) {
 
 export async function dashboard(db, options = {}) {
   const site = await requireDashboardSite(db, options);
-  for (const module of ['overview', 'deviations', 'progress', 'bookings', 'wbs', 'impacts']) await requireModule(db, site, options.user, module);
+  for (const module of ['overview', 'deviations', 'progress', 'bookings', 'wbs']) await requireModule(db, site, options.user, module);
+  // The impacts module is optional for the dashboard: it only gates the claims
+  // figures, so the dashboard works without it.
+  const impactsAllowed = await moduleAllowed(db, site, options.user, 'impacts');
 
   const deviations = await db.all(`SELECT COALESCE(workflow_status, status) AS status, COUNT(*) AS count FROM deviations
     WHERE site_id = ? GROUP BY COALESCE(workflow_status, status)`, site);
@@ -93,12 +96,17 @@ export async function dashboard(db, options = {}) {
     knownSourceWorkTime: sourceDays.length ? round(sourceDays.reduce((sum, day) => sum + day.workTime, 0)) : null,
   };
 
-  const claims = await db.get(`SELECT SUM(claim_amount) AS claimed, SUM(settlement_amount) AS settled,
+  // The claims query runs only when the impacts module is granted: without it
+  // the dashboard reports no claims at all.
+  let claims = null;
+  if (impactsAllowed) {
+    claims = await db.get(`SELECT SUM(claim_amount) AS claimed, SUM(settlement_amount) AS settled,
       SUM(CASE WHEN status <> 'closed' THEN claim_amount END) AS open,
       COUNT(*) AS total, COUNT(claim_amount) AS claimed_known, COUNT(settlement_amount) AS settled_known,
       COUNT(CASE WHEN status <> 'closed' THEN 1 END) AS open_total,
       COUNT(CASE WHEN status <> 'closed' THEN claim_amount END) AS open_known
     FROM cost_impacts WHERE site_id = ?`, site);
+  }
 
   return {
     earnedValue: earned,
@@ -107,14 +115,14 @@ export async function dashboard(db, options = {}) {
     deviations: deviationsByStatus,
     progress,
     hours,
-    claims: {
+    claims: claims ? {
       claimed: moneyTotal(claims.claimed), settled: moneyTotal(claims.settled), open: moneyTotal(claims.open),
       coverage: {
         claimed: { known: Number(claims.claimed_known), total: Number(claims.total) },
         settled: { known: Number(claims.settled_known), total: Number(claims.total) },
         open: { known: Number(claims.open_known), total: Number(claims.open_total) },
       },
-    },
+    } : null,
   };
 }
 
