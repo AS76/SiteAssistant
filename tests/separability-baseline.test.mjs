@@ -36,6 +36,7 @@ const PROBES = [
   ['documents', site => `/api/documents?site_id=${site.id}`],
   ['attachments (site)', site => `/api/attachments?site_id=${site.id}`],
   ['attachments (task)', site => `/api/attachments?site_id=${site.id}&entity_type=task`],
+  ['views (module=tasks)', site => `/api/views?site_id=${site.id}&module=tasks`],
 ];
 
 // The modules each probe requires. A probe answers 200 only when every gate
@@ -59,6 +60,7 @@ const GATES = {
   documents: ['documents'],
   'attachments (site)': [],
   'attachments (task)': ['tasks'],
+  'views (module=tasks)': ['tasks'],
 };
 
 // The expected status maps are the baseline; S2 updated the dashboard
@@ -68,11 +70,13 @@ const PRESET_EXPECTED = {
     dashboard: 403, report: 403, 'reporting/overview': 403, 'exceptions (site)': 200,
     tasks: 200, diary: 200, deviations: 403, progress: 403, bookings: 403, wbs: 403,
     impacts: 403, tools: 403, documents: 403, 'attachments (site)': 200, 'attachments (task)': 200,
+    'views (module=tasks)': 200,
   },
   standard: {
     dashboard: 200, report: 200, 'reporting/overview': 200, 'exceptions (site)': 200,
     tasks: 200, diary: 200, deviations: 200, progress: 200, bookings: 403, wbs: 200,
     impacts: 200, tools: 200, documents: 403, 'attachments (site)': 200, 'attachments (task)': 200,
+    'views (module=tasks)': 200,
   },
   full: Object.fromEntries(PROBES.map(([name]) => [name, 200])),
 };
@@ -223,6 +227,77 @@ test('attachments follow the parent module', async t => {
   const blocked = await context.request(`/api/attachments?site_id=${site.id}&entity_type=task`, { cookie: context.auth.cookies.editor });
   assert.equal(blocked.status, 403);
   assert.equal(blocked.body.code, 'MODULE_FORBIDDEN');
+});
+
+test('saved views follow the module of the view row (S3 change)', async t => {
+  // A view belongs to the module named in its row: the list, the create and
+  // the edit/delete paths require that module.
+  const context = await baselineContext(t);
+  const site = await baselineSite(context, 'full');
+  const payload = { filters: {}, sort: {}, columns: [] };
+  const createView = body => context.request('/api/views', { method: 'POST', cookie: context.auth.cookies.editor, body });
+  const readView = path => context.request(path, { cookie: context.auth.cookies.editor });
+  const tasksView = await createView({ site_id: site.id, module: 'tasks', name: 'Tasks view', payload });
+  assert.equal(tasksView.status, 201);
+  const deviationsView = await createView({ site_id: site.id, module: 'deviations', name: 'Deviations view', payload });
+  assert.equal(deviationsView.status, 201);
+  const tasksListed = await readView(`/api/views?site_id=${site.id}&module=tasks`);
+  assert.equal(tasksListed.status, 200);
+  assert.deepEqual(tasksListed.body.map(view => view.name), ['Tasks view']);
+  // Deny the tasks module for the editor.
+  await saveModuleAccess(context.db, { siteId: site.id, memberId: context.auth.users.editor.id,
+    module: 'tasks', allowed: false }, context.auth.users.owner);
+  const blockedList = await readView(`/api/views?site_id=${site.id}&module=tasks`);
+  assert.equal(blockedList.status, 403);
+  assert.equal(blockedList.body.code, 'MODULE_FORBIDDEN');
+  const blockedCreate = await createView({ site_id: site.id, module: 'tasks', name: 'New tasks view', payload });
+  assert.equal(blockedCreate.status, 403);
+  assert.equal(blockedCreate.body.code, 'MODULE_FORBIDDEN');
+  const patched = await context.request(`/api/views/${tasksView.body.id}`, { method: 'PATCH', cookie: context.auth.cookies.editor, body: { name: 'Renamed' } });
+  assert.equal(patched.status, 403);
+  assert.equal(patched.body.code, 'MODULE_FORBIDDEN');
+  const removed = await context.request(`/api/views/${tasksView.body.id}`, { method: 'DELETE', cookie: context.auth.cookies.editor });
+  assert.equal(removed.status, 403);
+  assert.equal(removed.body.code, 'MODULE_FORBIDDEN');
+  // The owner keeps every module.
+  const ownerList = await context.request(`/api/views?site_id=${site.id}&module=tasks`, { cookie: context.auth.cookies.owner });
+  assert.equal(ownerList.status, 200);
+  assert.deepEqual(ownerList.body.map(view => view.name), ['Tasks view']);
+  // The deviations view is still listed for its own module.
+  const devListed = await readView(`/api/views?site_id=${site.id}&module=deviations`);
+  assert.equal(devListed.status, 200);
+  assert.deepEqual(devListed.body.map(view => view.name), ['Deviations view']);
+  // A viewer cannot create (write roles) even with the module granted.
+  const viewerCreate = await context.request('/api/views', { method: 'POST', cookie: context.auth.cookies.viewer,
+    body: { site_id: site.id, module: 'tasks', name: 'Viewer view', payload } });
+  assert.equal(viewerCreate.status, 403);
+  assert.equal(viewerCreate.body.code, 'VIEW_FORBIDDEN');
+});
+
+test('saved views under the minimal preset follow the granted modules', async t => {
+  const context = await baselineContext(t);
+  const site = await baselineSite(context, 'minimal');
+  const otherSite = await createSite(context.db, { code: randomUUID(), name: 'Synthetic other site' });
+  const payload = { filters: {}, sort: {}, columns: [] };
+  const createView = body => context.request('/api/views', { method: 'POST', cookie: context.auth.cookies.editor, body });
+  const readView = path => context.request(path, { cookie: context.auth.cookies.editor });
+  // deviations is not granted by the minimal preset.
+  const blockedCreate = await createView({ site_id: site.id, module: 'deviations', name: 'Deviations view', payload });
+  assert.equal(blockedCreate.status, 403);
+  assert.equal(blockedCreate.body.code, 'MODULE_FORBIDDEN');
+  const blockedList = await readView(`/api/views?site_id=${site.id}&module=deviations`);
+  assert.equal(blockedList.status, 403);
+  assert.equal(blockedList.body.code, 'MODULE_FORBIDDEN');
+  // tasks is granted by the minimal preset.
+  const allowedCreate = await createView({ site_id: site.id, module: 'tasks', name: 'Tasks view', payload });
+  assert.equal(allowedCreate.status, 201);
+  const tasksListed = await readView(`/api/views?site_id=${site.id}&module=tasks`);
+  assert.equal(tasksListed.status, 200);
+  assert.deepEqual(tasksListed.body.map(view => view.name), ['Tasks view']);
+  // A site the member does not belong to is not found.
+  const foreign = await readView(`/api/views?site_id=${otherSite.id}&module=tasks`);
+  assert.equal(foreign.status, 404);
+  assert.equal(foreign.body.code, 'VIEW_NOT_FOUND');
 });
 
 const enableAssistant = async (db, site, user) => {

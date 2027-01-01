@@ -39,6 +39,7 @@ Probe list and gate modules:
 | `documents` | `GET /api/documents?site_id=…` | `documents` | `server/documents.mjs:281` |
 | `attachments (site)` | `GET /api/attachments?site_id=…` | none at the route; rows are filtered per entity module | `server/http.mjs:2194-2203`, `server/repository.mjs:1734`, `server/repository.mjs:1309` |
 | `attachments (task)` | `GET /api/attachments?site_id=…&entity_type=task` | `tasks` | `server/http.mjs:2194-2203`, `server/repository.mjs:1309` |
+| `views (module=tasks)` | `GET /api/views?site_id=…&module=tasks` | `tasks` | `server/http.mjs:936`, `server/view-settings.mjs:listViews` |
 
 ## Preset matrix
 
@@ -62,6 +63,7 @@ gate module and the route answers `403 MODULE_FORBIDDEN`.
 | `documents` | 403 | 403 | 200 |
 | `attachments (site)` | 200 | 200 | 200 |
 | `attachments (task)` | 200 | 200 | 200 |
+| `views (module=tasks)` | 200 | 200 | 200 |
 
 Preset contents (from `server/module-access.mjs:24-31`): `minimal` grants
 `overview`, `sites`, `tasks`, `diary`; `standard` grants every module except
@@ -76,7 +78,7 @@ that answer 403 are exactly those whose gate list contains the denied module:
 
 | Denied module | Probes answering 403 |
 | --- | --- |
-| `tasks` | `tasks`, `attachments (task)` |
+| `tasks` | `tasks`, `attachments (task)`, `views (module=tasks)` |
 | `deviations` | `deviations`, `dashboard`, `report` |
 | `diary` | `diary` |
 | `progress` | `progress`, `dashboard`, `report` |
@@ -99,6 +101,22 @@ Under the `minimal` preset, with a site-scoped editor:
 | `GET /api/report?site_id=…` | 403, `MODULE_FORBIDDEN` (`server/report.mjs:8`) |
 | `GET /api/reporting/overview` | 403, `MODULE_FORBIDDEN` (route has no `requireModule`, but the reporting scope needs the `reporting` module: `server/reporting.mjs:15-17`) |
 | `GET /api/exceptions?site_id=…` | 200 (no module gate: `server/http.mjs:912`) |
+| `GET /api/views?site_id=…&module=tasks` | 200 (`tasks` is granted by the minimal preset) |
+| `GET /api/views?site_id=…&module=deviations` | 403, `MODULE_FORBIDDEN` (`deviations` is not granted by the minimal preset) |
+
+## Saved views follow the module of the view row (S3 change)
+
+A view row names the module it belongs to (`tasks`, `deviations`, `progress`,
+`bookings`, `impacts`, `wbs`), so the view routes require that module:
+
+- `GET /api/views?site_id=…&module=…` — the list requires the `module`
+  (`requireModule`): a member without the module gets `403 MODULE_FORBIDDEN`.
+- `POST /api/views` with `module: …` — the create requires the `module`
+  (`requireModule`) after the write role check.
+- `PATCH /api/views/:id` and `DELETE /api/views/:id` — the edit and delete go
+  through `editableView`, which requires the module of the view row.
+
+The site owner is unaffected: owners keep every module.
 
 ## Attachments follow the parent module
 
@@ -159,6 +177,10 @@ Deep-link and role behavior is not duplicated here: it is covered by
 - `server/report.mjs:8` — the report requires `overview`, `deviations`,
   `progress`, `bookings`, `wbs`.
 - `server/http.mjs:912` — the `/api/exceptions` route has no `requireModule`.
+- `server/view-settings.mjs:listViews` — the list requires the requested
+  `module` (`requireModule`); `server/view-settings.mjs:createView` and
+  `server/view-settings.mjs:editableView` apply the same module requirement
+  to the module of the view row.
 - `server/http.mjs:932` — the `/api/reporting/overview` route has no
   `requireModule`; the reporting scope needs the `reporting` module
   (`server/reporting.mjs:15-17`).
