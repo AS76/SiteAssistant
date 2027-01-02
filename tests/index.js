@@ -130,6 +130,7 @@ import './static-dev.test.mjs';
 import './hse.test.mjs';
 import './hse-exclusion.test.mjs';
 import './audit.test.mjs';
+import './hse-audit-minimization.test.mjs';
 import './audit-ui.test.mjs';
 import './hse-ui.test.mjs';
 
