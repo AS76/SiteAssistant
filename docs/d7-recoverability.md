@@ -2,7 +2,9 @@
 
 Verification record for workboard card D7 ("Release — verify application and
 database rollback (migrations 121–124)", scope rectified by the owner on
-2027-01-01 to cover migrations 121–127; 128 does not exist). Base commit:
+2027-01-01 to cover migrations 121–127; migration 128 was later merged by
+PR #461 before G2 closure — see the deviation record in §10.E, which
+supersedes the "128 does not exist" premise of §§1–9). Base commit:
 `fcc73d36f11238f1a4fd8b424e7c2a9e78312020` (`origin/main`).
 
 This document is a closed-loop acceptance test run entirely in a temporary
@@ -301,5 +303,114 @@ node --test tests/d7-recoverability.test.mjs
 node --test --test-name-pattern "PostgreSQL migrations initialize an empty PGlite schema" tests/migrations.test.mjs
 node --test tests/demo-manifest.test.mjs
 node tests/check-discovery.mjs
+git worktree remove --force "$D/old-v020"; git worktree prune
+```
+
+## 10. Evidenze 2027-01-02 (versione corrente, mig. 128 inclusa)
+
+Addendum to §§1–9 (kept unchanged as history). Base commit:
+`74dd6d60d56588a8d23d8ccb00e2a627f5bc1879` (`origin/main` at branch
+creation, branch `test/g2ev-evidence-128`). Current tree ships 121 migration
+files per dialect (001–128, historical gaps absent in both), max `128`.
+All probes ran on disposable files under a temporary directory outside the
+checkout; no repository `data/`, no Railway/demo operation, no backup.
+Local probe runtime Node `v26.15.1` (project runtime remains Node 24/CI).
+
+### 10.A SQLite reconstruction to 128 + demo-rebuild ×2 — VERIFICATO
+
+- Fresh `openDb(path, { driver: 'sqlite' })`: registry **121 rows**, min
+  `001`, max `128`. Second `migrate()` returned `0`; after close/reopen
+  `migrate()` returned `0` again and registry rows (version, `applied_at`)
+  were identical.
+- Demo-rebuild ×2 (`DEMO_REFERENCE_DAY=2026-12-08`, `--json`): both exit
+  `0`, totals `sites 7, users 17, site_members 24, tasks 82, diary 249,
+  attachments 306, demo_seed_records 8892`, manifest 152 tables / 14992
+  rows, aggregate `c9acd7d932e538f7a985f852a8fd054ee7cf11e34fabd666e672257c62f77213`;
+  `--verify` printed `OK` exit `0`; `cmp` clean — manifests byte-identical
+  (SHA-256 `af10a388498e93e02f56c57ecd00c9ebe7281670b94e7e659ae5e54926ac77fc`).
+
+### 10.B PostgreSQL dialect via PGlite to 128; real-PG CI evidence distinct
+
+- **VERIFICATO (PGlite only):** fresh in-process PGlite, schema on the
+  search path, `migrate(db, { driver: 'pg' })` applied **121**; registry
+  121 rows, `001`–`128`; second pass `0`, registry unchanged; reconstructed
+  schema held **159** base tables. Pinned by
+  `tests/d7-recoverability.test.mjs` (`D7/G2` test, asserts 128, replay
+  no-op) — already updated to 128 by PR #461, so this card adds no test
+  change. Demo-rebuild CLI on PGlite: **NON VERIFICATO** (needs a real
+  `DATABASE_URL`), as in §9.A.
+- **CI real PostgreSQL (separate evidence, checked 2027-01-02 via
+  `gh pr checks 461`):** on PR #461 (head `b37a851908d9abcfbab1d5860fca5a08f80e336c`),
+  `Test (PostgreSQL reale)` and `Demo rebuild (PostgreSQL reale)` passed.
+  This proves migrations including 128 apply and the suite/demo-rebuild pass
+  against a real PostgreSQL server **in CI**; it does **not** prove a
+  rebuild-from-zero against an external/operated PostgreSQL instance, nor
+  PITR/backup — still **NON VERIFICATO** here.
+
+### 10.C Previous-release (v0.2.0) writes on a current 128 schema — VERIFICATO (bounded)
+
+- Input: copy of the §10.A demo database (registry 121 rows, max `128`;
+  the original was not the target). Old code: detached temporary worktree
+  of tag `v0.2.0` (`e3132a15…`, ships 105 files/dialect, max `112`),
+  reusing the current tree's `node_modules` via symlink (caveat as §9.C).
+- Old `openDb` (default migrate): opened successfully, `onMigrationsApplied`
+  never fired, registry still 121 rows incl. `113`–`127` and `128`; reads
+  `sites 7, tasks 82`. Old server on a second copy (loopback `18788`):
+  `GET /api/health` → `{"status":"ok","auth_bypass":false}`, clean SIGTERM
+  exit `0`.
+- **Representative writes through the old code's own db layer SUCCEEDED:**
+  `INSERT` site `g2ev-old-site`/`G2EV-OLD` and task `g2ev-old-task` on the
+  128-schema copy, read back correctly. No error occurred, so no
+  schema-incompatibility classification applies to these paths.
+- **NON VERIFICATO:** full old-release API/repository write paths, semantics
+  of columns/tables from 113–128 beyond these inserts, releases other than
+  `v0.2.0`, and PostgreSQL. Success here does not generalise to every write.
+
+### 10.D Application rollback + forward recovery (current version) — VERIFICATO
+
+- Rollback = §10.C (v0.2.0 code ran against the 128 copy: no migration, no
+  guard rejection; file hash changed due to the HSE template reseed, as in
+  §9.B — rollback is not read-only).
+- Forward recovery: the same copy (now holding the old-code writes) was
+  reopened with the **current** code: `migrate()` returned `0`, registry
+  still 121 rows max `128`, and the old-code rows were intact
+  (`sites 8, tasks 83` incl. `g2ev-old-site`/`g2ev-old-task`). No manual
+  registry edit, no downgrade path used or needed.
+
+### 10.E DEVIAZIONE mig. 128 vs sequenza G2 e mitigazioni
+
+- **Deviation (registered):** G2 evidence was sequenced to close at
+  migration 127 (§§1–9; card D7 rectified 2027-01-01 "128 does not exist"),
+  but migration `128_invitation_approval_ref_unique` (PR #461, head
+  `b37a8519`, merged 2027-01-02) landed **before** G2 closure. Gate G2
+  remains OPEN; this section records evidence, it does not close the gate.
+- **Mitigations:** (i) 128 is additive and narrow — one partial unique
+  index on `invitation_requests(approval_ref) WHERE approval_ref IS NOT
+  NULL`, paired in both dialects, NULLs still allowed, `approver_ref`
+  unconstrained; (ii) manifest/fixtures/snapshots and the `d7` test pins
+  were updated in the same PR, and real-PG CI was green on #461 (§10.B);
+  (iii) this addendum re-proves reconstruction, no-op replay, demo seed,
+  old-code writes and forward recovery at 128 (§§10.A–10.D).
+- **Residual risk:** a database already holding duplicate non-null
+  `approval_ref` values cannot apply 128 until they are reconciled (stated
+  in the migration header); pre-128 code rolled back onto a 128 database
+  is unaware of the index (§10.C), so uniqueness then rests on the
+  database constraint alone. Whether the deviation is acceptable remains
+  an owner/G2 decision.
+
+### Commands run for §10
+
+```sh
+node probe-current.mjs                       # §10.A SQLite + §10.B PGlite (temp dir)
+APP_ENV=demo DEMO_REFERENCE_DAY=2026-12-08 node scripts/demo-rebuild.mjs --database "$D/demo1.db" --manifest "$D/manifest1.json" --json
+APP_ENV=demo node scripts/demo-rebuild.mjs --database "$D/demo1.db" --verify "$D/manifest1.json"
+APP_ENV=demo DEMO_REFERENCE_DAY=2026-12-08 node scripts/demo-rebuild.mjs --database "$D/demo2.db" --manifest "$D/manifest2.json" --json
+cmp "$D/manifest1.json" "$D/manifest2.json"   # byte-identical
+git worktree add --detach "$D/old-v020" v0.2.0
+node probe-old.mjs "$D/rollback128.db" "$D/old-v020"   # §10.C open/read/write-site/write-task
+DATA_DIR="$D/rollback-server128.db" PORT=18788 HOST=127.0.0.1 node "$D/old-v020/server/index.mjs"  # + curl /api/health
+node probe-forward.mjs "$D/rollback128.db"   # §10.D current-code reopen
+node --test tests/d7-recoverability.test.mjs # 2 pass
+gh pr checks 461                             # §10.B real-PG CI evidence
 git worktree remove --force "$D/old-v020"; git worktree prune
 ```
