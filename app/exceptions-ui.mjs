@@ -380,7 +380,10 @@ export function exceptionsToolbarMarkup(data, filters = {}, ctx = {}) {
   const declared = Array.isArray(data?.coverage?.rules)
     ? data.coverage.rules.map(rule => rule?.id).filter(id => RULE_IDS.includes(id))
     : [];
-  const offeredRules = declared.length ? declared : RULE_IDS;
+  // A present-but-empty coverage is an explicit server gate (no readable
+  // rule sources): offer no rule instead of the full vocabulary. Only an
+  // absent coverage array falls back to RULE_IDS.
+  const offeredRules = Array.isArray(data?.coverage?.rules) ? declared : RULE_IDS;
   const ruleOptions = [{ value: '', label: t('exceptionsAllRules') },
     ...offeredRules.map(id => ({ value: id, label: t(exceptionRuleKey(id)) }))];
   const urgencyOptions = [{ value: '', label: t('exceptionsAllUrgencies') },

@@ -494,7 +494,7 @@ test('navigation filters only explicit denials, preserves anchors and does not m
   assert.deepEqual(navHubs(), defaults);
   assert.deepEqual(navHubs({}), defaults);
   assert.deepEqual(navHubs(modules).map(hub => [hub.id, hub.items]), [
-    ['regia', ['today', 'overview']],
+    ['regia', ['today', 'exceptions', 'overview']],
     ['execution', ['progress', 'bookings', 'wbs']],
     // S5: the excluded hse view has no hub entry in any grant state.
     ['assurance', ['handover', 'areas', 'certifications']],
@@ -504,7 +504,7 @@ test('navigation filters only explicit denials, preserves anchors and does not m
   assert.deepEqual(visibleModules(['tasks', 'diary', 'sites', 'overview'], modules), ['sites', 'overview']);
   // Today, the overview, Places, Assets, Handover, the field view of the areas
   // and Client messages stay available when every grantable module is off.
-  assert.deepEqual(navHubs(Object.fromEntries(MODULES.map(module => [module, false]))).flatMap(hub => hub.items), ['today', 'overview', 'handover', 'areas', 'places', 'assets', 'client_messages']);
+  assert.deepEqual(navHubs(Object.fromEntries(MODULES.map(module => [module, false]))).flatMap(hub => hub.items), ['today', 'exceptions', 'overview', 'handover', 'areas', 'places', 'assets', 'client_messages']);
   assert.deepEqual(modules, before);
   const hubs = navHubs(modules); hubs[0].items.push('synthetic');
   assert.deepEqual(navHubs(), defaults);

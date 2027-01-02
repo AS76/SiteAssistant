@@ -346,6 +346,15 @@ test('filters select rule and urgency, the toolbar switches to all accessible si
     makeData({ coverage: makeCoverage() }), {}, ctx());
   assert.match(gated, /<option value="task_overdue">/);
   assert.doesNotMatch(gated, /<option value="ncr_open_overdue">/);
+  // A present-but-empty coverage is an explicit server gate: no rule is
+  // offered, instead of falling back to the full vocabulary.
+  const explicitlyEmpty = exceptionsToolbarMarkup(
+    makeData({ coverage: makeCoverage({ rules: [] }) }), {}, ctx());
+  assert.doesNotMatch(explicitlyEmpty, /<option value="task_overdue">/);
+  assert.doesNotMatch(explicitlyEmpty, /<option value="ncr_open_overdue">/);
+  // Only an absent coverage falls back to the full vocabulary.
+  const undeclaredToolbar = exceptionsToolbarMarkup(makeData({}), {}, ctx());
+  assert.match(undeclaredToolbar, /<option value="task_overdue">/);
 
   const empty = exceptionsContentMarkup(data, { rule: 'punch_blocking_open' }, ctx());
   assert.match(empty, /class="empty"/);
