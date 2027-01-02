@@ -373,10 +373,13 @@ test('the correspondence entry is gated by the strict documents module', () => {
   assert.ok(withDocuments.includes('correspondence'));
   assert.ok(withDocuments.includes('documents'));
   const without = navHubs({}).flatMap(hub => hub.items);
+  // S4-I2: correspondence stays gated on the strict grant, but the documents
+  // view itself is Core consultation and stays navigable without it.
   assert.equal(without.includes('correspondence'), false);
-  assert.equal(without.includes('documents'), false);
+  assert.equal(without.includes('documents'), true);
   assert.deepEqual(visibleModules(['correspondence'], { documents: 1 }), ['correspondence']);
   assert.deepEqual(visibleModules(['correspondence'], { documents: false }), []);
+  assert.deepEqual(visibleModules(['documents'], {}), ['documents']);
 });
 
 test('the view fetches nothing when the documents module is off', () => {
@@ -386,8 +389,8 @@ test('the view fetches nothing when the documents module is off', () => {
   const end = appSource.indexOf('function showCorrespondenceCreate()', start);
   const renderer = appSource.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  assert.match(renderer, /if \(view !== 'correspondence' \|\| !moduleVisible\('documents'\)\) return;/);
-  assert.ok(renderer.indexOf('moduleVisible') < renderer.indexOf('loadCorrespondence'));
+  assert.match(renderer, /if \(view !== 'correspondence' \|\| !documentsControl\(\)\) return;/);
+  assert.ok(renderer.indexOf('documentsControl') < renderer.indexOf('loadCorrespondence'));
   // The list is online only and never queues a write.
   assert.match(renderer, /offline \|\| !navigator\.onLine/);
 });

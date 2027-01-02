@@ -624,7 +624,7 @@ test('viewer without the documents grant opens quality, WIR and ITP details with
   const context = {
     session: { user: { id: 'synthetic' } }, siteId: 'site-1',
     state: { memberAccess: {} }, role: () => 'viewer',
-    moduleVisible: name => name !== 'documents',
+    moduleVisible: name => name !== 'documents', documentsControl: () => false,
     t: key => messages.it[key] ?? key, esc, language: 'it',
     offline: false, navigator: { onLine: true },
     qualityReferenceCache: new Map(), qualityReferenceLoading: new Map(),
@@ -940,7 +940,7 @@ test('source writes, tasks, work-day imports and return-to-origin invalidate the
 
 test('the service worker, browser allowlists and styles ship the exceptions module', () => {
   assert.match(swSource, /'\.\/exceptions-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-159';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-160';/);
   const version = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(version >= 136, `cache version ${version}`);
   assert.match(browserC03, /'exceptions-ui\.mjs'/);

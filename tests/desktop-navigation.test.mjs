@@ -41,7 +41,7 @@ test('navHubs filters explicit denials, omits emptied hubs and never mutates its
     ['regia', ['today', 'exceptions', 'overview']],
     ['assurance', ['handover', 'areas', 'certifications']],
     ['logistics', ['places', 'assets', 'tools']],
-    ['governance', ['client_messages', 'impacts']],
+    ['governance', ['documents', 'client_messages', 'impacts']],
   ]);
   assert.deepEqual(modules, before);
   // Mutating a result never leaks into the frozen model.
@@ -73,7 +73,7 @@ test('the hub bar lists one anchor per hub in hub order and marks a single activ
   const html = renderHubBar({ hubs, activeId: 'execution', t: t('it') });
   const links = [...html.matchAll(/<a href="#([^"]+)" data-hub="([^"]+)"([^>]*)><span>([^<]+)<\/span><\/a>/g)];
   assert.deepEqual(links.map(match => [match[1], match[2]]), [
-    ['today', 'regia'], ['tasks', 'execution'], ['handover', 'assurance'], ['places', 'logistics'], ['client_messages', 'governance'],
+    ['today', 'regia'], ['tasks', 'execution'], ['handover', 'assurance'], ['places', 'logistics'], ['documents', 'governance'],
   ]);
   assert.match(html, /<a href="#tasks" data-hub="execution" aria-current="true"><span>Esecuzione<\/span><\/a>/);
   assert.equal((html.match(/aria-current="true"/g) || []).length, 1);
@@ -130,10 +130,11 @@ test('Altro puts sites first, keeps the high-frequency views on top, groups the 
 test('Altro hides denied views, omits emptied hubs and keeps the top block in order', () => {
   const html = renderMoreMenu({ modules: {}, icon, t: t('it') });
   const all = [...html.matchAll(/href="#([^"]+)"/g)].map(match => match[1]);
-  // Without grants only `sites` is visible on top: wirs lives in the strict quality
-  // module and documents in the strict documents module.
-  assert.deepEqual(all.slice(0, 1), ['sites']);
-  for (const key of ['itp', 'wirs', 'quality', 'documents', 'logistics', 'correspondence', 'workforce_presence', 'registry']) assert.ok(!all.includes(key), key);
+  // Without grants `sites` and the documents consultation view (S4-I2) are
+  // visible on top: wirs lives in the strict quality module and correspondence
+  // in the strict documents module.
+  assert.deepEqual(all.slice(0, 2), ['sites', 'documents']);
+  for (const key of ['itp', 'wirs', 'quality', 'logistics', 'correspondence', 'workforce_presence', 'registry']) assert.ok(!all.includes(key), key);
   // No duplicates and no emptied sections.
   assert.equal(all.length, new Set(all).size);
   const sections = [...html.matchAll(/<div class="more-section" data-hub="([^"]+)">/g)].map(match => match[1]);

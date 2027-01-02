@@ -1513,7 +1513,17 @@ export async function attachmentRecord(db, id, user, roles) {
       JOIN accessible_site_members a ON a.site_id = r.site_id AND a.user_id = ?
       WHERE r.id = ?`, user.id, row.entity_id);
     if (!revision || revision.site_id !== row.site_id) fail(404, 'Attachment not found.', 'ATTACHMENT_NOT_FOUND');
-    await requireModule(db, row.site_id, user, attachmentModules.document_revision);
+    if (!await moduleAllowed(db, row.site_id, user, 'documents')) {
+      // S4-I2 Core consultation: a plain read (no roles) of the current issued
+      // revision file of an active document stays open without the module;
+      // every other read, and every write or delete, keeps the module gate.
+      const document = roles === undefined
+        ? await db.get('SELECT status, current_revision_id FROM documents WHERE id = ?', revision.document_id) : null;
+      const issued = document ? await db.get("SELECT 1 FROM document_revision_events WHERE revision_id = ? AND event = 'issued' LIMIT 1", row.entity_id) : null;
+      if (!document || document.status !== 'active' || document.current_revision_id !== row.entity_id || !issued) {
+        await requireModule(db, row.site_id, user, attachmentModules.document_revision);
+      }
+    }
     // Reading stays possible after issue; removing the file follows the frozen
     // rule and is written by owner and editor only.
     if (roles) {

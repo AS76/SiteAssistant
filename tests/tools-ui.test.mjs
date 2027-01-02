@@ -7,15 +7,17 @@ import { createApi, ApiError } from '../app/api.mjs';
 import { messages } from '../app/i18n.mjs';
 
 test('the five hubs keep every route in one place, without duplicates or empty hubs', () => {
-  // Strict modules (quality, documents, logistics, workforce_presence, registry)
-  // stay hidden until explicitly granted; the field destinations (Handover,
-  // Areas, Places, Assets) keep their hubs alive without any grant.
+  // Strict modules (quality, documents control, logistics, workforce_presence,
+  // registry) stay hidden until explicitly granted; the field destinations
+  // (Handover, Areas, Places, Assets) keep their hubs alive without any grant.
+  // S4-I2: the documents *view* is Core consultation and is always listed;
+  // correspondence (Document Control) stays behind the strict grant.
   assert.deepEqual(navHubs(), [
     { id: 'regia', label: 'hubRegia', items: ['today', 'exceptions', 'overview', 'lookahead'] },
     { id: 'execution', label: 'hubExecution', items: ['tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs'] },
     { id: 'assurance', label: 'hubAssurance', items: ['handover', 'areas', 'certifications'] },
     { id: 'logistics', label: 'hubLogistics', items: ['places', 'assets', 'tools'] },
-    { id: 'governance', label: 'hubGovernance', items: ['client_messages', 'impacts'] },
+    { id: 'governance', label: 'hubGovernance', items: ['documents', 'client_messages', 'impacts'] },
   ]);
   const hubs = navHubs();
   hubs[0].items.push('report');

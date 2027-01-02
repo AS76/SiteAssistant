@@ -75,7 +75,7 @@ Probe list and gate modules:
 | `wbs` | `GET /api/wbs?site_id=…` | `wbs` | `server/http.mjs:1373-1377` |
 | `impacts` | `GET /api/cost-impacts?site_id=…` | `impacts` | `server/http.mjs:2110-2116` |
 | `tools` | `GET /api/tools?site_id=…` | `tools` | `server/tools.mjs:62` |
-| `documents` | `GET /api/documents?site_id=…` | `documents` | `server/documents.mjs:281` |
+| `documents` | `GET /api/documents?site_id=…` | none for Core consultation (S4-I2: emitted documents only, consultation payload); `documents` for Document Control writes and correspondence | `server/documents.mjs` (`listDocuments`) |
 | `attachments (site)` | `GET /api/attachments?site_id=…` | none at the route; rows are filtered per entity module | `server/http.mjs:2194-2203`, `server/repository.mjs:1734`, `server/repository.mjs:1309` |
 | `attachments (task)` | `GET /api/attachments?site_id=…&entity_type=task` | `tasks` | `server/http.mjs:2194-2203`, `server/repository.mjs:1309` |
 | `views (module=tasks)` | `GET /api/views?site_id=…&module=tasks` | `tasks` | `server/http.mjs:936`, `server/view-settings.mjs:listViews` |
@@ -99,7 +99,7 @@ gate module and the route answers `403 MODULE_FORBIDDEN`.
 | `wbs` | 403 | 200 | 200 |
 | `impacts` | 403 | 200 | 200 |
 | `tools` | 403 | 200 | 200 |
-| `documents` | 403 | 403 | 200 |
+| `documents` | 200 | 200 | 200 |
 | `attachments (site)` | 200 | 200 | 200 |
 | `attachments (task)` | 200 | 200 | 200 |
 | `views (module=tasks)` | 200 | 200 | 200 |
@@ -125,10 +125,9 @@ that answer 403 are exactly those whose gate list contains the denied module:
 | `wbs` | `wbs`, `dashboard`, `report` |
 | `impacts` | `impacts` |
 | `tools` | `tools` |
-| `documents` | `documents` |
 | `reporting` | `reporting/overview` |
 | `workforce_names` | `bookings` |
-| `certifications`, `logistics`, `workforce_presence`, `registry`, `assets_write`, `quality` | none |
+| `certifications`, `logistics`, `workforce_presence`, `registry`, `assets_write`, `quality`, `documents` (Core consultation list; its writes and correspondence are pinned in `tests/documents.test.mjs`) | none |
 
 Since S5 the `hse` module is not part of this matrix at all: it is excluded
 from the initial scope and denied for every role (`tests/hse-exclusion.test.mjs`).
@@ -159,6 +158,29 @@ A view row names the module it belongs to (`tasks`, `deviations`, `progress`,
   through `editableView`, which requires the module of the view row.
 
 The site owner is unaffected: owners keep every module.
+
+## Documents consultation vs Document Control (S4-I2)
+
+Functional separation on the single strict `documents` module (no table split):
+
+- Core consultation (no module): `GET /api/documents` and `GET /api/documents/:id`
+  answer site members with the emitted documentation only — active documents
+  with a current issued revision, consultation payload (current issued
+  revision and its file metadata; no drafts, superseded revisions, notes,
+  actor ids or withdrawn acts). `GET /api/documents/revisions/:id/attachment`
+  downloads that current issued revision's file (the generic
+  `GET /api/attachments/:id` read follows the same rule). A draft-only or
+  withdrawn document answers `404` as if missing; a non-member keeps the
+  site `404`.
+- Document Control (module `documents` required, unchanged): `POST /api/documents`,
+  `POST /api/documents/:id/revisions`, revision file upload, issue and
+  withdraw, and every `/api/correspondence*` route — `403 MODULE_FORBIDDEN`
+  without the grant.
+- Handover dossier revision routes are the documented exception outside the
+  gate and are unchanged (role gate only).
+
+The `documents` view is navigable in Core; its control actions are hidden
+without the grant, and correspondence stays behind the actual grant.
 
 ## Attachments follow the parent module
 
@@ -199,7 +221,7 @@ navigation with that map (`app/domain.mjs:493-520`):
 | `execution` | `tasks`, `diary` |
 | `assurance` | `handover`, `areas` |
 | `logistics` | `places`, `assets` |
-| `governance` | `client_messages` |
+| `governance` | `documents`, `client_messages` |
 
 Deep-link and role behavior is not duplicated here: it is covered by
 `tests/module-access.test.mjs` and `tests/desktop-navigation.test.mjs`.

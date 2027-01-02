@@ -13,7 +13,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { appendAuditEvent } from './audit.mjs';
-import { requireModule } from './module-access.mjs';
+import { moduleAllowed, requireModule } from './module-access.mjs';
 import { createAttachment, getAttachment, RepositoryError, requireRole } from './repository.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -200,6 +200,43 @@ function publicDocument(row, revisions) {
   };
 }
 
+// S4-I2 Core consultation (no documents module): only the current issued
+// revision of an active document, and only its consultation metadata. Draft
+// and superseded revisions, withdrawn acts, notes and actor ids are Document
+// Control metadata and never leave through this shape.
+function consultationRevision(revision) {
+  return revision ? {
+    id: revision.id,
+    documentId: revision.documentId,
+    siteId: revision.siteId,
+    seq: revision.seq,
+    label: revision.label,
+    title: revision.title,
+    state: 'issued',
+    issuedAt: revision.issuedAt,
+    file: revision.file,
+  } : null;
+}
+
+function consultationDocument(document) {
+  const current = consultationRevision(document.currentRevision);
+  return {
+    id: document.id,
+    siteId: document.siteId,
+    number: document.number,
+    displayNumber: document.displayNumber,
+    title: document.title,
+    category: document.category,
+    issuer: document.issuer,
+    status: document.status,
+    currentRevisionId: document.currentRevisionId,
+    currentRevision: current,
+    revisions: current ? [current] : [],
+    createdAt: document.createdAt,
+    updatedAt: document.updatedAt,
+  };
+}
+
 // Reads a page of document heads with every revision and its file metadata in a
 // fixed number of queries, so a list of documents does not become N+1.
 async function readDocuments(db, rows) {
@@ -278,10 +315,19 @@ export async function createDocument(db, input = {}, user) {
 export async function listDocuments(db, siteId, user, { limit } = {}) {
   if (!user?.id) throw unauthenticated();
   const site = validId(siteId, 'site_id');
-  await requireModule(db, site, user, 'documents');
+  if (await moduleAllowed(db, site, user, 'documents')) {
+    const rows = await db.all(`SELECT * FROM documents WHERE site_id = ?
+      ORDER BY created_at DESC, id DESC LIMIT ?`, site, limitValue(limit));
+    return readDocuments(db, rows);
+  }
+  // Core consultation: any site role may list the issued documentation, but a
+  // non-member still gets the 404 of requireRole and only emitted documents
+  // are ever queried.
+  await requireRole(db, site, user);
   const rows = await db.all(`SELECT * FROM documents WHERE site_id = ?
+    AND status = 'active' AND current_revision_id IS NOT NULL
     ORDER BY created_at DESC, id DESC LIMIT ?`, site, limitValue(limit));
-  return readDocuments(db, rows);
+  return (await readDocuments(db, rows)).map(consultationDocument);
 }
 
 export async function getDocument(db, documentId, user) {
@@ -289,8 +335,12 @@ export async function getDocument(db, documentId, user) {
   const id = validId(documentId, 'document id');
   const row = await findDocumentFor(db, id, user.id);
   if (!row) throw documentMissing();
-  await requireModule(db, row.site_id, user, 'documents');
-  return (await readDocuments(db, [row]))[0];
+  const allowed = await moduleAllowed(db, row.site_id, user, 'documents');
+  // Without the module a draft-only or withdrawn document is indistinguishable
+  // from a missing one: the Core consults emitted documentation only.
+  if (!allowed && (row.status !== 'active' || !row.current_revision_id)) throw documentMissing();
+  const document = (await readDocuments(db, [row]))[0];
+  return allowed ? document : consultationDocument(document);
 }
 
 export async function addRevision(db, documentId, input = {}, user) {
@@ -455,7 +505,14 @@ export async function getRevisionAttachment(db, revisionId, user, storage) {
   const id = validId(revisionId, 'revision id');
   const revision = await findRevisionFor(db, id, user.id);
   if (!revision) throw revisionMissing();
-  await requireModule(db, revision.site_id, user, 'documents');
+  if (!await moduleAllowed(db, revision.site_id, user, 'documents')) {
+    // Core download: the current issued revision of an active document only.
+    // Drafts, superseded revisions and withdrawn documents' files stay behind
+    // the module, answered as not found rather than confirmed to exist.
+    const issued = await db.get("SELECT 1 FROM document_revision_events WHERE revision_id = ? AND event = 'issued' LIMIT 1", id);
+    if (!issued || revision.document_status !== 'active'
+      || revision.document_current_revision_id !== id) throw revisionMissing();
+  }
   const row = await db.get("SELECT id FROM attachments WHERE entity_type = 'document_revision' AND entity_id = ?", id);
   if (!row) fail(404, 'The revision has no file.', 'ATTACHMENT_NOT_FOUND');
   return getAttachment(db, row.id, user, storage);

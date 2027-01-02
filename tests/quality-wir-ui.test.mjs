@@ -527,7 +527,7 @@ test('the WIR entry is gated by the strict quality module', () => {
 
 test('the shell ships the module, the browser allowlist names it and the version was bumped', () => {
   assert.match(swSource, /'\.\/quality-wir-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-159';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-160';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion >= 132, `cache version ${swVersion}`);
   assert.match(browserSource, /'quality-wir-ui\.mjs'/);
@@ -775,6 +775,7 @@ test('the shell reads the linked progress item once, caches it and stays on the 
       session: { user: { id: 'user-1' } }, siteId: 'site-1', state: { memberAccess: {} },
       role: () => 'viewer',
       moduleVisible: name => name !== 'documents' && (name !== 'progress' || progress),
+      documentsControl: () => false,
       t, esc, language: 'it', offline: false, navigator: { onLine: true },
       wirPlacesCache: new Map(), wirNcrCache: new Map(),
       wirReferenceCache: new Map(), wirReferenceLoading: new Map(),

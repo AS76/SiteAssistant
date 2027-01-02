@@ -276,15 +276,43 @@ test('the API mapping lifts revisions and the current revision out of snake_case
   assert.equal(normalizeDocument(mapped).currentRevision.seq, 2);
 });
 
-test('nothing is fetched when the documents module is off', () => {
-  // The dispatcher refuses a hidden module before any renderer runs, and the
-  // renderer repeats the guard before it touches the cache or the API.
+test('without the documents module the Core detail offers consultation only', () => {
+  // S4-I2: canWrite also needs the Document Control grant; with control off an
+  // editor keeps the list, the detail and the download, but no write form.
+  assert.equal(canWrite('editor', false, false), false);
+  assert.equal(canWrite('editor', false, true), true);
+  const draft = revision({ file: { filename: 'synthetic.pdf' } });
+  const row = document({ revisions: [draft] });
+  const core = documentDetailMarkup(row, context('editor', { control: false }));
+  assert.match(core, /documents-download/);
+  assert.doesNotMatch(core, /data-document-form="issue"/);
+  assert.doesNotMatch(core, /data-document-form="withdraw"/);
+  assert.doesNotMatch(core, /data-document-form="revision"/);
+  assert.doesNotMatch(core, /type="file"/);
+  const actions = revisionActionsMarkup(draft, row, context('editor', { control: false }));
+  assert.match(actions, /documents-download/);
+  assert.doesNotMatch(actions, /type="file"/);
+});
+
+test('the documents view is navigable without the module and control UI is gated', () => {
+  // The dispatcher still refuses hidden views, but documents is visibleModules
+  // unconditional now: the renderer fetches the Core consultation list and the
+  // create/write paths require the raw documentsControl grant.
   assert.match(appSource, /if \(!moduleVisible\(view\)\)/);
   assert.match(appSource, /documents: renderDocuments/);
   const start = appSource.indexOf('function renderDocuments()');
   const end = appSource.indexOf('function showDocumentCreate()', start);
   assert.ok(start > 0 && end > start);
   const renderer = appSource.slice(start, end);
-  assert.match(renderer, /if \(view !== 'documents' \|\| !moduleVisible\('documents'\)\) return;/);
-  assert.ok(renderer.indexOf('moduleVisible') < renderer.indexOf('loadDocuments'));
+  assert.match(renderer, /if \(view !== 'documents'\) return;/);
+  assert.match(renderer, /documentsControl\(\)/);
+  assert.ok(renderer.indexOf('loadDocuments') > 0);
+  assert.match(appSource, /const documentsControl = \(targetSiteId = siteId\) => \{/);
+  assert.match(appSource, /grants\?\.documents === true \|\| grants\?\.documents === 1/);
+  // Correspondence stays behind the raw grant, not the consultation view.
+  const corrStart = appSource.indexOf('function renderCorrespondence()');
+  const corrEnd = appSource.indexOf('function correspondenceViewContext()', corrStart);
+  assert.ok(corrStart > 0);
+  assert.match(appSource.slice(corrStart, corrStart + 600), /!documentsControl\(\)\) return;/);
+  assert.ok(corrEnd === -1 || corrEnd > corrStart);
 });

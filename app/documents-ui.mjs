@@ -62,13 +62,17 @@ function context(ctx = {}) {
     language: ctx.language || 'it',
     role: ctx.role,
     offline: Boolean(ctx.offline),
+    // S4-I2: Document Control (create/revision/upload/issue/withdraw) needs the
+    // strict documents module on top of the write role. Callers that do not
+    // pass the flag keep the historical role-only behavior of this module.
+    control: ctx.control !== false,
   };
 }
 
 // The demo role is simulated and is not a document author, exactly as on the
 // server. Nothing is queued offline, so no write control is offered there.
-export function canWrite(role, offline = false) {
-  return !offline && documentWriteRoles.includes(role);
+export function canWrite(role, offline = false, control = true) {
+  return Boolean(control) && !offline && documentWriteRoles.includes(role);
 }
 
 export function categoryLabelKey(category) {
@@ -259,7 +263,7 @@ function issueForm(revision, ctx) {
 // What a revision offers depends on its own state, not only on the role: an
 // issued or superseded revision keeps its download and nothing else.
 export function revisionActionsMarkup(row, document, ctx = {}) {
-  const { t, esc, role, offline } = context(ctx);
+  const { t, esc, role, offline, control } = context(ctx);
   const revision = normalizeRevision(row);
   const parent = normalizeDocument(document);
   if (!revision) return '';
@@ -270,7 +274,7 @@ export function revisionActionsMarkup(row, document, ctx = {}) {
   }
   // A withdrawn document keeps its revisions readable but accepts no write:
   // the server refuses with DOCUMENT_WITHDRAWN and the UI must not offer it.
-  if (offline || parent?.status === 'withdrawn' || !canWrite(role)) return parts.join(' ');
+  if (offline || parent?.status === 'withdrawn' || !canWrite(role, offline, control)) return parts.join(' ');
   if (canUploadRevision(revision)) parts.push(uploadForm(revision, ctx));
   if (canIssueRevision(revision, document)) parts.push(issueForm(revision, ctx));
   return parts.join(' ');
@@ -346,10 +350,10 @@ function withdrawForm(document, ctx) {
 // The modal body for one document. The revision list is newest first; the
 // server returns it oldest first, the register reads the other way.
 export function documentDetailMarkup(row, ctx = {}) {
-  const { t, esc, language, role, offline } = context(ctx);
+  const { t, esc, language, role, offline, control } = context(ctx);
   const document = normalizeDocument(row);
   if (!document) return '';
-  const writer = canWrite(role, offline);
+  const writer = canWrite(role, offline, control);
   const parts = [`<section class="documents-detail" data-document-id="${esc(document.id)}">`];
   parts.push(`<dl class="detail-grid documents-meta">
     <div><dt>${esc(t('documentsNumber'))}</dt><dd>${esc(document.displayNumber || document.number || '—')}</dd></div>
