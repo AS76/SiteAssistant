@@ -2140,7 +2140,13 @@ function renderSites() {
       const assetWriteExcluded = module === 'assets_write' && ['viewer', 'verifier'].includes(member.role);
       const locked = ['owner', 'demo_user'].includes(member.role) || ['sites', 'overview'].includes(module);
       const excluded = assetWriteExcluded || (module === 'registry' && member.role === 'demo_user');
-      return `<td><input type="checkbox" data-member-access data-site="${esc(siteId)}" data-member="${esc(member.user_id)}" data-module="${module}" aria-label="${esc(member.name)} · ${t(module)}" ${!excluded && (locked || visibleModules([module], member.modules).length) ? 'checked' : ''} ${locked || assetWriteExcluded || offline ? 'disabled' : ''}></td>`;
+      // The documents checkbox shows the strict grant itself (S4-I2): the view
+      // is always visible for Core consultation, so visibleModules no longer
+      // answers the grant question for this module.
+      const granted = module === 'documents'
+        ? member.modules?.documents === true || member.modules?.documents === 1
+        : visibleModules([module], member.modules).length > 0;
+      return `<td><input type="checkbox" data-member-access data-site="${esc(siteId)}" data-member="${esc(member.user_id)}" data-module="${module}" aria-label="${esc(member.name)} · ${t(module)}" ${!excluded && (locked || granted) ? 'checked' : ''} ${locked || assetWriteExcluded || offline ? 'disabled' : ''}></td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div></div></section>`);
     $('#main').insertAdjacentHTML('beforeend', `<section class="panel site-roles" id="site-roles-panel" aria-busy="${Boolean(siteRolesCache.get(siteId)?.pending)}"><div class="panel-body">${siteRolesContent(siteId)}</div></section>`);
     void loadSiteRoles(siteId);
@@ -2894,6 +2900,14 @@ const siteModules = (targetSiteId = siteId) => {
 const currentModules = () => siteModules(siteId);
 const moduleVisible = (module, targetSiteId = siteId) =>
   visibleModules([module], siteModules(targetSiteId)).length > 0;
+// S4-I2: the documents view is Core consultation (visibleModules admits it
+// unconditionally), but Document Control needs the actual strict grant. This
+// raw check is the control gate everywhere the moduleVisible('documents')
+// answer used to mean "may control documents" — correspondence included.
+const documentsControl = (targetSiteId = siteId) => {
+  const grants = siteModules(targetSiteId);
+  return grants?.documents === true || grants?.documents === 1;
+};
 
 const permissions = () => corePermissions(role());
 const moduleResources = { wbs: ['wbsPlaceChoices', 'wbsPlaceResults'], deviations: ['deviations', 'reconciliation'], progress: ['progress', 'wbs', 'progressTypes', 'progressStatus'], bookings: ['bookings', 'workDays', 'employees', 'progress', 'workforceSummary'], workforce_presence: ['workforcePresence'], impacts: ['impacts'], tools: ['tools'], certifications: ['certifications', 'employees', 'certificationsExpiring'], hse: ['hse', 'hseAssets'], logistics: ['purchaseOrders', 'packages', 'shipments'] };
@@ -3160,11 +3174,12 @@ function renderCore() {
   bindAuditPanel();
 }
 
-// Document register. The module is strict, so the entry exists only when the
-// member has been granted it; nothing is fetched when it is off. The view is
-// online only: a document write or a revision upload is never queued.
+// Document register. S4-I2: the view is Core consultation, navigable and
+// readable without the strict module (the server answers only emitted
+// documents); Document Control actions need the grant (documentsControl).
+// The view is online only: a document write or a revision upload is never queued.
 function documentViewContext() {
-  return { t, esc, language, role: role(), offline: offline || !navigator.onLine };
+  return { t, esc, language, role: role(), offline: offline || !navigator.onLine, control: documentsControl() };
 }
 async function loadDocuments(selected) {
   // Key by session user as well: a read that answers after logout must not
@@ -3182,8 +3197,8 @@ async function loadDocuments(selected) {
   return loading;
 }
 function renderDocuments() {
-  if (view !== 'documents' || !moduleVisible('documents')) return;
-  const writable = documentCanWrite(role(), offline || !navigator.onLine);
+  if (view !== 'documents') return;
+  const writable = documentCanWrite(role(), offline || !navigator.onLine, documentsControl());
   const actions = (writable ? button('documentsNew', 'document-new', '', 'primary') : '')
     + button('coreRefresh', 'document-reload');
   $('#main').innerHTML = heading('documents', 'documentsSub', actions);
@@ -3211,7 +3226,7 @@ function renderDocuments() {
     `<div class="core-view">${documentListMarkup(cached, documentViewContext())}</div>`);
 }
 function showDocumentCreate() {
-  if (!documentCanWrite(role(), offline || !navigator.onLine)) return toast(t('forbidden'));
+  if (!documentCanWrite(role(), offline || !navigator.onLine, documentsControl())) return toast(t('forbidden'));
   showModal(t('documentsNew'), documentCreateFormMarkup({ t, esc }));
 }
 async function showDocumentDetail(id) {
@@ -3238,7 +3253,7 @@ async function downloadDocumentRevision(id, filename) {
   } catch (error) { toast(t(error.code === 'STORAGE_NOT_FOUND' ? 'attachmentMissing' : 'apiUnavailable')); }
 }
 async function submitDocumentForm(form) {
-  if (!documentCanWrite(role(), offline || !navigator.onLine)) throw new Error('forbidden');
+  if (!documentCanWrite(role(), offline || !navigator.onLine, documentsControl())) throw new Error('forbidden');
   const kind = form.dataset.documentForm;
   const selected = siteId;
   // The write can outlive the dialog: remember which detail asked for it, so a
@@ -3317,7 +3332,9 @@ async function loadCorrespondence(selected, filters) {
   return loading;
 }
 function renderCorrespondence() {
-  if (view !== 'correspondence' || !moduleVisible('documents')) return;
+  // Correspondence is Document Control (S4-I2): the raw grant gates it, not
+  // the always-visible documents consultation view.
+  if (view !== 'correspondence' || !documentsControl()) return;
   const writable = correspondenceCanWrite(role(), offline || !navigator.onLine);
   const actions = (writable ? button('correspondenceNew', 'correspondence-new', '', 'primary') : '')
     + button('correspondenceRefresh', 'correspondence-reload');
@@ -3539,7 +3556,7 @@ async function loadQualityReferences(selected, { force = false } = {}) {
   const loadingCache = typeof qualityReferenceLoading !== 'undefined' ? qualityReferenceLoading : null;
   if (cache && !force && cache.has(key)) return cache.get(key);
   if (loadingCache?.has(key)) return loadingCache.get(key);
-  const documentsVisible = moduleVisible('documents', selected);
+  const documentsVisible = documentsControl(selected);
   const loading = Promise.all([
     freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
     freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
@@ -3881,7 +3898,7 @@ async function loadWirReferences(selected, row = null, { force = false } = {}) {
   if (cache && !force && cache.has(key)) references = cache.get(key);
   else if (loadingCache?.has(key)) references = await loadingCache.get(key);
   else {
-    const documentsVisible = moduleVisible('documents', selected);
+    const documentsVisible = documentsControl(selected);
     const loading = Promise.all([
       freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
       freshApi.listAssets(selected, { includeArchived: true }).catch(() => []),
@@ -4560,7 +4577,7 @@ async function loadItpReferences(selected, row = null, { force = false } = {}) {
   if (!force && itpReferenceCache.has(key)) return itpReferenceCache.get(key);
   if (!force && itpReferenceLoading.has(key)) return itpReferenceLoading.get(key);
   const progressSelectable = moduleVisible('progress');
-  const documentsVisible = moduleVisible('documents', selected);
+  const documentsVisible = documentsControl(selected);
   const loading = Promise.all([
     freshApi.listPlaces(selected, { includeArchived: true }).catch(() => []),
     documentsVisible ? freshApi.listDocuments(selected).catch(() => []) : Promise.resolve([]),

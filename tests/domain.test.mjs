@@ -107,13 +107,18 @@ test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does
     ['governance', ['documents', 'correspondence', 'client_messages', 'impacts', 'workforce_presence', 'registry']],
   ]);
   // No grants: strict modules (and their aliased registers) stay hidden;
-  // exceptions has no module of its own (S4-I1) and stays visible.
+  // exceptions has no module of its own (S4-I1) and stays visible, and the
+  // documents view is Core consultation (S4-I2) while correspondence stays
+  // behind the strict documents grant.
   assert.deepEqual(navHubs().flatMap(hub => hub.items),
     ['today', 'exceptions', 'overview', 'lookahead', 'tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs',
-      'handover', 'areas', 'certifications', 'places', 'assets', 'tools', 'client_messages', 'impacts']);
-  // Denying every view of a hub removes the hub, not just its views.
+      'handover', 'areas', 'certifications', 'places', 'assets', 'tools', 'documents', 'client_messages', 'impacts']);
+  // Denying every grantable view of a hub removes the hub, not just its views;
+  // governance keeps the unconditional documents consultation view (S4-I2).
   assert.deepEqual(navHubs({ client_messages: false, impacts: false }).map(hub => hub.id),
-    ['regia', 'execution', 'assurance', 'logistics']);
+    ['regia', 'execution', 'assurance', 'logistics', 'governance']);
+  assert.deepEqual(navHubs({ client_messages: false, impacts: false }).find(hub => hub.id === 'governance').items,
+    ['documents']);
   const before = structuredClone(NAV_HUBS.map(hub => [...hub.items]));
   navHubs().forEach(hub => hub.items.push('synthetic'));
   assert.deepEqual(NAV_HUBS.map(hub => [...hub.items]), before);
@@ -121,7 +126,10 @@ test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does
   // everything else only on explicit denial.
   assert.deepEqual(visibleModules(['sites', 'overview', 'today', 'places', 'assets', 'handover', 'areas'], {}),
     ['sites', 'overview', 'today', 'places', 'assets', 'handover', 'areas']);
-  assert.deepEqual(visibleModules(['quality', 'wirs', 'itp', 'punch', 'documents', 'correspondence'], {}), []);
+  // S4-I2: documents (the view) is unconditional; correspondence is not.
+  assert.deepEqual(visibleModules(['quality', 'wirs', 'itp', 'punch', 'documents', 'correspondence'], {}), ['documents']);
+  assert.deepEqual(visibleModules(['correspondence'], {}), []);
+  assert.deepEqual(visibleModules(['correspondence'], { documents: 1 }), ['correspondence']);
   // Lookahead follows the tasks module grant.
   assert.deepEqual(visibleModules(['lookahead'], { tasks: true }), ['lookahead']);
   assert.deepEqual(visibleModules(['lookahead'], { tasks: false }), []);

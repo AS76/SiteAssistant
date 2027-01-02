@@ -498,10 +498,16 @@ const strictModules = new Set(['logistics', 'workforce_names', 'workforce_presen
 // stays visible independently of the strict quality module. With no alias
 // and no module entry, visibleModules admits it unless explicitly denied.
 const moduleAliases = Object.freeze({ correspondence: 'documents', wirs: 'quality', itp: 'quality', punch: 'quality', lookahead: 'tasks' });
+// S4-I2: the documents *view* is Core consultation and stays navigable without
+// the strict module (the server answers only emitted documents to a member
+// without it). The unconditional list is matched on the view name, not on the
+// alias target, so `correspondence` — aliased to the same strict module —
+// stays gated on the actual grant and does not become visible through it.
+const alwaysVisibleViews = new Set(['sites', 'overview', 'today', 'places', 'assets', 'handover', 'areas', 'documents']);
 export function visibleModules(items, modules = {}) {
   return items.filter(module => {
     const target = moduleAliases[module] ?? module;
-    return ['sites', 'overview', 'today', 'places', 'assets', 'handover', 'areas'].includes(target) ||
+    return alwaysVisibleViews.has(module) ||
       (strictModules.has(target) ? modules[target] === true || modules[target] === 1 : modules[target] !== false);
   });
 }

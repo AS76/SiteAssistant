@@ -57,7 +57,10 @@ const GATES = {
   wbs: ['wbs'],
   impacts: ['impacts'],
   tools: ['tools'],
-  documents: ['documents'],
+  // S4-I2: the documents list is Core consultation (emitted documents only),
+  // so no module gates it; the strict module gates Document Control writes
+  // and correspondence, pinned by tests/documents.test.mjs.
+  documents: [],
   'attachments (site)': [],
   'attachments (task)': ['tasks'],
   'views (module=tasks)': ['tasks'],
@@ -69,13 +72,13 @@ const PRESET_EXPECTED = {
   minimal: {
     dashboard: 403, report: 403, 'reporting/overview': 403, 'exceptions (site)': 200,
     tasks: 200, diary: 200, deviations: 403, progress: 403, bookings: 403, wbs: 403,
-    impacts: 403, tools: 403, documents: 403, 'attachments (site)': 200, 'attachments (task)': 200,
+    impacts: 403, tools: 403, documents: 200, 'attachments (site)': 200, 'attachments (task)': 200,
     'views (module=tasks)': 200,
   },
   standard: {
     dashboard: 200, report: 200, 'reporting/overview': 200, 'exceptions (site)': 200,
     tasks: 200, diary: 200, deviations: 200, progress: 200, bookings: 403, wbs: 200,
-    impacts: 200, tools: 200, documents: 403, 'attachments (site)': 200, 'attachments (task)': 200,
+    impacts: 200, tools: 200, documents: 200, 'attachments (site)': 200, 'attachments (task)': 200,
     'views (module=tasks)': 200,
   },
   full: Object.fromEntries(PROBES.map(([name]) => [name, 200])),
@@ -369,6 +372,7 @@ test('the session module map and the navigation follow the preset', async t => {
     ['execution', ['tasks', 'diary']],
     ['assurance', ['handover', 'areas']],
     ['logistics', ['places', 'assets']],
-    ['governance', ['client_messages']],
+    // S4-I2: documents is Core consultation and visible under minimal too.
+    ['governance', ['documents', 'client_messages']],
   ]);
 });

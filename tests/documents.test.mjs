@@ -8,6 +8,7 @@ import { authFixture } from './helpers/auth.mjs';
 import { MemoryObjectStorage } from './helpers/object-storage.mjs';
 import { createSite } from '../server/repository.mjs';
 import { createServer } from '../server/http.mjs';
+import { createDossier, createRevision } from '../server/handover-dossiers.mjs';
 
 const pgSkip = isPg ? false : 'PostgreSQL not available locally';
 const pdf = Buffer.from('%PDF-1.7\nSynthetic register document\n%%EOF\n');
@@ -124,20 +125,95 @@ for (const driver of ['sqlite', 'pg']) test(`document register ${driver}`,
       assert.equal((await auditRows(site)).length, 1);
     });
 
-    await t.test('the strict module needs an explicit row and a viewer cannot write', async () => {
-      const site = await newSite('gate', { documentsGrant: false });
-      const hidden = await call('GET', `/api/documents?site_id=${site.id}`, { cookie: auth.cookies.editor });
-      assert.equal(hidden.status, 403);
-      assert.equal(hidden.body.code, 'MODULE_FORBIDDEN');
-      const hiddenViewer = await call('GET', `/api/documents?site_id=${site.id}`, { cookie: auth.cookies.viewer });
-      assert.equal(hiddenViewer.status, 403);
-      assert.equal(hiddenViewer.body.code, 'MODULE_FORBIDDEN');
+    // S4-I2: without the strict module a member consults only emitted
+    // documentation (current issued revision of active documents, consultation
+    // metadata only); every Document Control act stays gated 403. The owner
+    // bypasses the module, so the owner prepares the register here.
+    await t.test('Core consultation without the module, control gated', async () => {
+      const site = await newSite('core', { documentsGrant: false });
+      const created = await createDocument(site, { number: 'REG-CORE' }, 'owner');
+      assert.equal(created.status, 201);
+      const documentId = created.body.id;
+      const first = await addRevision(documentId, { label: 'A', note: 'Synthetic control note' }, 'owner');
+      assert.equal(first.status, 201);
+      const uploaded = await upload(first.body.id, pdfInput, 'owner');
+      assert.equal(uploaded.status, 201);
+      assert.equal((await issue(first.body.id, {}, 'owner')).status, 200);
 
+      // A second document with only a draft revision is not emitted yet.
+      const draftDoc = await createDocument(site, { number: 'REG-DRAFT' }, 'owner');
+      const draft = await addRevision(draftDoc.body.id, { label: 'A' }, 'owner');
+      assert.equal((await upload(draft.body.id, pdfInput, 'owner')).status, 201);
+
+      for (const role of ['editor', 'viewer']) {
+        const list = await call('GET', `/api/documents?site_id=${site.id}`, { cookie: auth.cookies[role] });
+        assert.equal(list.status, 200, role);
+        assert.deepEqual(list.body.map(row => row.number), ['REG-CORE'], role);
+        const [row] = list.body;
+        assert.equal(row.status, 'active');
+        assert.equal(row.currentRevisionId, first.body.id);
+        assert.equal(row.currentRevision.state, 'issued');
+        assert.equal(row.currentRevision.file.filename, 'synthetic-drawing.pdf');
+        assert.equal(row.revisions.length, 1);
+        // No Document Control metadata leaks without the module.
+        for (const field of ['withdrawnReason', 'withdrawnAt', 'withdrawnBy', 'createdBy']) {
+          assert.equal(field in row, false, `${role} document.${field}`);
+        }
+        for (const field of ['note', 'createdBy', 'createdAt', 'issuedBy', 'issuedByName',
+          'supersedesRevisionId', 'supersededAt', 'supersededBy']) {
+          assert.equal(field in row.currentRevision, false, `${role} revision.${field}`);
+        }
+        const detail = await call('GET', `/api/documents/${documentId}`, { cookie: auth.cookies[role] });
+        assert.equal(detail.status, 200, role);
+        assert.equal(detail.body.currentRevision.id, first.body.id);
+        // Draft-only document and draft file: indistinguishable from missing.
+        const draftDetail = await call('GET', `/api/documents/${draftDoc.body.id}`, { cookie: auth.cookies[role] });
+        assert.equal(draftDetail.status, 404, role);
+        assert.equal(draftDetail.body.code, 'DOCUMENT_NOT_FOUND');
+        assert.equal((await download(draft.body.id, role)).status, 404, role);
+      }
+
+      // Download of the emitted current revision, specific and generic routes.
+      const coreDownload = await download(first.body.id, 'editor');
+      assert.equal(coreDownload.status, 200);
+      assert.deepEqual(coreDownload.raw, pdf);
+      const generic = await call('GET', `/api/attachments/${uploaded.body.id}`, { cookie: auth.cookies.editor });
+      assert.equal(generic.status, 200);
+      assert.deepEqual(generic.raw, pdf);
+
+      // Every Document Control act is 403 without the module.
+      for (const [name, response] of [
+        ['create', await createDocument(site, { number: 'REG-NEW' }, 'editor')],
+        ['revision', await addRevision(documentId, { label: 'C' })],
+        ['upload', await upload(draft.body.id)],
+        ['issue', await issue(first.body.id, {}, 'editor')],
+        ['withdraw', await call('POST', `/api/documents/${documentId}/withdraw`, {
+          cookie: auth.cookies.editor, body: { reason: 'Synthetic withdrawal' },
+        })],
+      ]) {
+        assert.equal(response.status, 403, name);
+        assert.equal(response.body.code, 'MODULE_FORBIDDEN', name);
+      }
+
+      // Once withdrawn by the owner, the document leaves Core consultation.
+      assert.equal((await call('POST', `/api/documents/${documentId}/withdraw`, {
+        cookie: auth.cookies.owner, body: { reason: 'Synthetic withdrawal' },
+      })).status, 200);
+      const afterWithdraw = await call('GET', `/api/documents?site_id=${site.id}`, { cookie: auth.cookies.editor });
+      assert.equal(afterWithdraw.status, 200);
+      assert.deepEqual(afterWithdraw.body, []);
+      assert.equal((await call('GET', `/api/documents/${documentId}`, { cookie: auth.cookies.editor })).status, 404);
+      assert.equal((await download(first.body.id, 'editor')).status, 404);
+      assert.equal((await call('GET', `/api/attachments/${uploaded.body.id}`, { cookie: auth.cookies.editor })).status, 403);
+
+      // With an explicit grant the editor controls again and sees everything;
+      // the viewer (still ungranted) keeps the Core consultation only.
       await grant(site, auth.users.editor.id);
-      const allowed = await call('GET', `/api/documents?site_id=${site.id}`, { cookie: auth.cookies.editor });
-      assert.equal(allowed.status, 200);
-      // The viewer still has no explicit row: the editor's grant is not theirs.
-      assert.equal((await call('GET', `/api/documents?site_id=${site.id}`, { cookie: auth.cookies.viewer })).status, 403);
+      const full = await call('GET', `/api/documents?site_id=${site.id}`, { cookie: auth.cookies.editor });
+      assert.equal(full.status, 200);
+      assert.equal(full.body.length, 2);
+      assert.equal(full.body.find(row => row.id === documentId).withdrawnReason, 'Synthetic withdrawal');
+      assert.equal(full.body.find(row => row.id === draftDoc.body.id).revisions[0].state, 'draft');
 
       const viewerWrite = await createDocument(site, {}, 'viewer');
       assert.equal(viewerWrite.status, 403);
@@ -145,6 +221,17 @@ for (const driver of ['sqlite', 'pg']) test(`document register ${driver}`,
       const verifierWrite = await createDocument(site, {}, 'verifier');
       assert.equal(verifierWrite.status, 403);
       assert.equal(verifierWrite.body.code, 'FORBIDDEN');
+    });
+
+    // S4-I2 regression: handover dossier revisions are the documented
+    // exception outside the documents gate and stay role-gated only.
+    await t.test('handover dossier revisions need no documents module (unchanged)', async () => {
+      const site = await newSite('handover-core', { documentsGrant: false });
+      const dossier = await createDossier(db, { siteId: site.id, title: 'Synthetic dossier' }, auth.users.editor);
+      const revision = await createRevision(db, {
+        dossierId: dossier.id, title: 'Issue 1', intendedUse: 'Delivery documentation only', excludedPlaceIds: [],
+      }, auth.users.editor);
+      assert.equal(revision.status, 'draft');
     });
 
     await t.test('issue requires a file, freezes it and supersedes the previous revision', async () => {
