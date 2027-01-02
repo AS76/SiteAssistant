@@ -92,6 +92,17 @@ function makeFakeBin({ clockFile, fixturesDir }) {
   const gh = [
     '#!/usr/bin/env bash',
     'set -u',
+    '# Optional time-dependent fixture: comments stay empty until the fake',
+    '# clock reaches the epoch in $GH_FIXTURES/request_after.',
+    'comments_now() {',
+    '  if [ -f "$GH_FIXTURES/request_after" ]; then',
+    '    if [ "$(cat "$FAKE_CLOCK")" -lt "$(cat "$GH_FIXTURES/request_after")" ]; then',
+    "      echo '[]'",
+    '      return 0',
+    '    fi',
+    '  fi',
+    '  cat "$GH_FIXTURES/comments"',
+    '}',
     'if [ "${1:-}" = "pr" ]; then',
     '  if [ -f "$GH_FIXTURES/api_fail" ]; then echo "gh: simulated API failure" >&2; exit 1; fi',
     '  cat "$GH_FIXTURES/headoid"',
@@ -100,9 +111,9 @@ function makeFakeBin({ clockFile, fixturesDir }) {
     'if [ "${1:-}" = "api" ]; then',
     '  if [ -f "$GH_FIXTURES/api_fail" ]; then echo "gh: simulated API failure" >&2; exit 1; fi',
     '  case "$*" in',
-    '    *"--paginate"*) cat "$GH_FIXTURES/comments"; exit $? ;;',
+    '    *"/reviews"*) cat "$GH_FIXTURES/reviews"; exit $? ;;',
+    '    *"--paginate"*) comments_now; exit $? ;;',
     '    *"commits/"*) cat "$GH_FIXTURES/commit_date"; exit $? ;;',
-    '    *"pulls/"*"/reviews"*) cat "$GH_FIXTURES/reviews"; exit $? ;;',
     '  esac',
     'fi',
     'echo "fake gh: unexpected arguments: $*" >&2',
@@ -245,6 +256,36 @@ test('wait: a request without a state waits for the review deadline (timeout_rev
   assert.equal(s.result, 'timeout_review');
 });
 
+// 5b. a late request gets its own review window: the review budget runs from
+// the first poll that sees the request, not from job start. The request only
+// appears at elapsed 950 s; an elapsed-since-start budget would time out the
+// moment it appears (elapsed 960 s), the anchored budget lets it run to
+// 960+90=1050 s, reached at the next poll (1080 s).
+test('wait: the review timeout starts when request evidence first appears, not at job start', () => {
+  const { fixturesDir, run } = setup({ comments: [userRequest()] });
+  writeFileSync(join(fixturesDir, 'request_after'), '1000950\n');
+  const res = run('wait', { GATE_TIMEOUT_SECONDS: '1500', GATE_REVIEW_TIMEOUT_SECONDS: '90' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  const s = stats(res.stdout);
+  assert.equal(s.request, 'yes');
+  // Polls at 0,30,...,300 (11), 360,...,600 (5), 720,840,960 (request), 1080.
+  assert.equal(s.polls, '20');
+  assert.equal(s.elapsed, '1080');
+});
+
+// 5c. the absolute total budget still caps a late request's review window.
+test('wait: the total budget caps the review window of a late request', () => {
+  const { fixturesDir, run } = setup({ comments: [userRequest()] });
+  writeFileSync(join(fixturesDir, 'request_after'), '1000950\n');
+  const res = run('wait', { GATE_TIMEOUT_SECONDS: '1000', GATE_REVIEW_TIMEOUT_SECONDS: '90' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  // Total deadline (1000 s, seen at the 1080 s poll) beats the review window.
+  assert.match(res.stdout, /RESULT=timeout /);
+  assert.doesNotMatch(res.stdout, /RESULT=timeout_review/);
+  assert.equal(stats(res.stdout).elapsed, '1080');
+});
+
 // 6. state for a different SHA is ignored -> not clean.
 test('wait: a state bound to another SHA is ignored (missing -> timeout)', () => {
   const { run } = setup({
@@ -279,6 +320,23 @@ test('wait: a clean state proven by a PR review object for HEAD exits 0', () => 
   assert.equal(stats(res.stdout).gh_calls, '4');
 });
 
+// 7b2. the review-object proof is paginated: the bot review for HEAD may sit
+// on the second page of a 100+ reviews result.
+test('wait: a PR review object on the second reviews page proves a clean state', () => {
+  const { fixturesDir, run } = setup({ comments: [botSummary()], reviews: [] });
+  const page1 = Array.from({ length: 100 }, () => botReview({ sha: OTHER_SHA }));
+  const page2 = [botReview()];
+  writeFileSync(
+    join(fixturesDir, 'reviews'),
+    JSON.stringify(page1) + '\n' + JSON.stringify(page2),
+  );
+  const res = run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+  // commit date + head check + comments + reviews (one paginated call).
+  assert.equal(stats(res.stdout).gh_calls, '4');
+});
+
 // 7c. automatic reviews publish only the summary comment (observed on
 // PR #454/#455/#457): its SHA-bound completion row is the proof.
 test('wait: an automatic review summary with a completion row for HEAD exits 0', () => {
@@ -291,6 +349,24 @@ test('wait: an automatic review summary with a completion row for HEAD exits 0',
   assert.equal(s.result, 'clean');
   // No receipt and no review object: only the summary proves it.
   assert.equal(s.gh_calls, '3');
+});
+
+// 7c2. summary-only proof fails closed when the head commit date cannot be
+// read: without it the completion row cannot be compared against the commit,
+// so even a fresh-looking row is not proof. With a valid date it is (7c).
+test('wait: an automatic summary is not clean when the head commit date is unavailable', () => {
+  const missing = setup({ comments: [autoSummary()], reviews: [] });
+  writeFileSync(join(missing.fixturesDir, 'commit_date'), '');
+  const res = missing.run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /unverified/);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+
+  const dated = setup({ comments: [autoSummary()], reviews: [] });
+  const ok = dated.run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+  assert.match(ok.stdout, /RESULT=clean/);
 });
 
 // 7d. the summary row is not proof when the completion predates the head

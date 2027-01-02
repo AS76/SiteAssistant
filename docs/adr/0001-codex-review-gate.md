@@ -117,7 +117,7 @@ gate itself:
 | Parameter | Default | Rationale |
 | --- | --- | --- |
 | `GATE_TIMEOUT_SECONDS` | 1200 | Absolute budget from job start. Covers the observed p95 (531 s all-time, 673 s recent-100) with margin; the ~2 % historical tail beyond 20 minutes exits `timeout` instead of holding a runner to 35 minutes. The job hard cap stays 25 min. |
-| `GATE_REVIEW_TIMEOUT_SECONDS` | 900 | Applies once request evidence exists (explicit request, or auto-triggered `opened`/`ready_for_review`). Covers 96.6 % of historically successful runs; capped to the total budget. |
+| `GATE_REVIEW_TIMEOUT_SECONDS` | 900 | Window from the first poll that sees request evidence (explicit request, or auto-triggered `opened`/`ready_for_review`), not from job start, so a late request keeps its full window. The absolute total budget from job start still caps it (checked first each poll). A 900 s window covers 96.6 % of historically successful runs when the request is prompt. |
 | `GATE_REQUEST_GRACE_SECONDS` | 0 | Disabled. When >0, `synchronize`/`reopened` without any request evidence exit `no_request` after the grace period instead of holding the budget. Kept off until trigger reliability is measured for 7 days. |
 | `GATE_WARN_AFTER_SECONDS` | 60 | Single warning line while no verdict exists, matching the observed success median (~106 s). |
 | `GATE_PR_ACTION` | event action | Passed as `${{ github.event.action }}`; selects auto-trigger evidence (`opened`, `ready_for_review`) versus request-required (`synchronize`, `reopened`). |

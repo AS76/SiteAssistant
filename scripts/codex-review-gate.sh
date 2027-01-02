@@ -35,8 +35,9 @@
 #   HEAD                         head commit sha (required; the sha this check is bound to)
 #   GATE_PR_ACTION               opened|synchronize|reopened|ready_for_review
 #   GATE_TIMEOUT_SECONDS         absolute total budget from job start, default 1200
-#   GATE_REVIEW_TIMEOUT_SECONDS  review wait once request evidence exists, default 900
-#                                (capped to the total budget)
+#   GATE_REVIEW_TIMEOUT_SECONDS  review wait from the first request evidence
+#                                (explicit request or automatic trigger), default 900;
+#                                the absolute total budget from job start still caps it
 #   GATE_REQUEST_GRACE_SECONDS   fail-fast when no request exists, default 0 = disabled
 #   GATE_WARN_AFTER_SECONDS      single warning line while no verdict exists, default 60
 #
@@ -77,6 +78,9 @@ API_ERRS=0
 API_ERROR_LIMIT=3
 WARNED=0
 START="$(date +%s)"
+# Epoch of the first poll that saw request evidence (explicit or automatic).
+# The review budget runs from here; 0 means no evidence seen yet.
+REVIEW_START=0
 ELAPSED=0
 STATE=missing
 UNRESOLVED=unknown
@@ -226,19 +230,32 @@ classify() {
 # Returns 0 when a bot PR review object exists for the exact HEAD (prints the
 # earliest submitted_at), 1 when no proof exists, 2 on API failure.
 review_proof_for_head() {
-  if ! ghc api "repos/$REPO/pulls/$PR/reviews?per_page=100" >"$REVIEWS_FILE" 2>/dev/null; then
+  if ! ghc api --paginate "repos/$REPO/pulls/$PR/reviews?per_page=100" >"$REVIEWS_FILE" 2>/dev/null; then
     return 2
   fi
   [ -s "$REVIEWS_FILE" ] || return 1
   if ! python3 - "$HEAD" "$REVIEWS_FILE" >"$REVIEWTS_FILE" <<'PY'
 import sys, json
 head, path = sys.argv[1], sys.argv[2]
-try:
-    data = json.load(open(path))
-except Exception:
-    sys.exit(1)
-if not isinstance(data, list):
-    sys.exit(1)
+# `gh api --paginate` concatenates one JSON array per page; decode each in turn.
+data = []
+dec = json.JSONDecoder()
+raw = open(path).read()
+idx = 0
+while idx < len(raw):
+    while idx < len(raw) and raw[idx] in ' \n\r\t':
+        idx += 1
+    if idx >= len(raw):
+        break
+    try:
+        val, end = dec.raw_decode(raw, idx)
+    except Exception:
+        sys.exit(1)
+    if isinstance(val, list):
+        data.extend(val)
+    elif isinstance(val, dict):
+        data.append(val)
+    idx = end
 best = ''
 for r in data:
     if (r.get('user') or {}).get('login') != 'chatgpt-codex-connector[bot]':
@@ -325,7 +342,8 @@ for c in data:
 # Automatic reviews publish only this summary comment: its completion row is
 # the proof. The row must name the head SHA and carry a completion time at or
 # after the head commit date, so a state that kept the flags of an older
-# review cannot pass as clean.
+# review cannot pass as clean. A missing head commit date fails closed: the
+# row is no proof without something to compare it against.
 summary_proof = '0'
 if best is not None and best[1].get('status') == 'completed' and best[1].get('has_unresolved_findings') is False:
     row_time = ''
@@ -339,7 +357,7 @@ if best is not None and best[1].get('status') == 'completed' and best[1].get('ha
         if t:
             row_time = t.group(1)
         break
-    if row_time and (not head_date or row_time >= head_date):
+    if row_time and head_date and row_time >= head_date:
         summary_proof = '1'
 
 if best is not None:
@@ -490,6 +508,11 @@ while :; do
         echo "RESULT=api_error repeated GitHub API failures while reading the review evidence."
         finish api_error 4
       fi
+      # Anchor the review budget to the first appearance of request
+      # evidence, not to job start: a late request gets its full window.
+      if [ "$REVIEW_START" -eq 0 ] && { [ "$REQUEST_MODE" = "yes" ] || [ "$REQUEST_MODE" = "auto" ]; }; then
+        REVIEW_START="$(now_s)"
+      fi
       echo "$(date -u +%FT%TZ) verdict=$VERDICT head=$HEAD"
       case "$VERDICT" in
         clean)    echo "RESULT=clean"; finish clean 0 ;;
@@ -517,8 +540,9 @@ while :; do
     echo "RESULT=timeout no clean receipt for $HEAD within ${TIMEOUT}s."
     finish timeout 3
   fi
-  if { [ "$REQUEST_MODE" = "yes" ] || [ "$REQUEST_MODE" = "auto" ]; } && [ "$ELAPSED" -ge "$REVIEW_TIMEOUT" ]; then
-    echo "RESULT=timeout_review no verdict for the requested review of $HEAD within ${REVIEW_TIMEOUT}s."
+  # The total budget above is checked first and always caps this window.
+  if [ "$REVIEW_START" -gt 0 ] && [ $(( $(now_s) - REVIEW_START )) -ge "$REVIEW_TIMEOUT" ]; then
+    echo "RESULT=timeout_review no verdict for the requested review of $HEAD within ${REVIEW_TIMEOUT}s of the request."
     finish timeout_review 3
   fi
   # Fail-fast on a missing request: disabled unless GATE_REQUEST_GRACE_SECONDS>0.
