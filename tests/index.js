@@ -278,3 +278,4 @@ import './content-scan.test.mjs';
 import './docs-privacy-claims.test.mjs';
 import './docs-version.test.mjs';
 import './f18-currency.test.mjs';
+import './s6-integrated-validation.test.mjs';
