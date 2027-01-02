@@ -339,8 +339,9 @@ for c in data:
     if best is None or key > best[0]:
         best = (key, cr, body)
 
-# Automatic reviews publish only this summary comment: its completion row is
-# the proof. The row must name the head SHA and carry a completion time at or
+# Automatic reviews publish only this summary comment: its Code Review
+# completion row is the proof (a Security Review row is not). The row must
+# name the head SHA and carry a completion time at or
 # after the head commit date, so a state that kept the flags of an older
 # review cannot pass as clean. A missing head commit date fails closed: the
 # row is no proof without something to compare it against.
@@ -348,7 +349,7 @@ summary_proof = '0'
 if best is not None and best[1].get('status') == 'completed' and best[1].get('has_unresolved_findings') is False:
     row_time = ''
     for line in best[2].splitlines():
-        if not line.startswith('|') or 'Completed' not in line:
+        if not line.startswith('|') or 'Code Review' not in line or 'Completed' not in line:
             continue
         m = re.search(r'`([0-9a-fA-F]{7,10})`', line)
         if not m or not head.lower().startswith(m.group(1).lower()):

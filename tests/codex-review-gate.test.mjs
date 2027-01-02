@@ -63,6 +63,8 @@ const botReview = ({ sha = HEAD, submitted = '2027-01-01T23:00:00Z' } = {}) => (
 // visible completion row naming the reviewed commit short sha.
 const autoSummary = ({
   sha = HEAD,
+  rowSha,
+  securityCompletedForHead = false,
   updated = '2027-01-01T23:00:00Z',
   completedAt = '2027-01-01T22:59:59.449491Z',
   trigger = 'PR opened',
@@ -84,7 +86,10 @@ const autoSummary = ({
     + 'This comment shows the latest Codex review activity on this pull request.\n\n'
     + '| Review | Status | Commit | Review trigger |\n'
     + '| --- | --- | --- | --- |\n'
-    + '| 📝 **Code Review** | ✅ **Completed** <relative-time datetime="' + completedAt + '">' + completedAt + '</relative-time> | `' + sha.slice(0, 7) + '` | ' + trigger + ' |\n',
+    + '| 📝 **Code Review** | ✅ **Completed** <relative-time datetime="' + completedAt + '">' + completedAt + '</relative-time> | `' + (rowSha || sha).slice(0, 7) + '` | ' + trigger + ' |\n'
+    + (securityCompletedForHead
+      ? '| 🛡️ **Security Review** | ✅ **Completed** <relative-time datetime="' + completedAt + '">' + completedAt + '</relative-time> | `' + HEAD.slice(0, 7) + '` | ' + trigger + ' |\n'
+      : ''),
 });
 
 function makeFakeBin({ clockFile, fixturesDir }) {
@@ -391,6 +396,21 @@ test('wait: a summary completion row for another SHA stays unverified', () => {
   });
   const res = run('wait', { GATE_PR_ACTION: 'opened', GATE_TIMEOUT_SECONDS: '5', GATE_REVIEW_TIMEOUT_SECONDS: '900' });
   assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+});
+
+// 7g. only the Code Review row proves an automatic review: a completed
+// Security Review row for HEAD must not certify clean flags that the hidden
+// state carried over while the Code Review row still names another commit.
+test('wait: a completed Security Review row for HEAD is not proof of the Code Review', () => {
+  const { run } = setup({
+    comments: [autoSummary({ rowSha: OTHER_SHA, securityCompletedForHead: true })],
+    reviews: [],
+  });
+  const res = run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /unverified/);
+  assert.match(res.stdout, /RESULT=timeout_review/);
   assert.doesNotMatch(res.stdout, /RESULT=clean/);
 });
 
