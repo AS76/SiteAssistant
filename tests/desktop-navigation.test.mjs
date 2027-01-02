@@ -38,7 +38,7 @@ test('navHubs filters explicit denials, omits emptied hubs and never mutates its
   const modules = { tasks: false, diary: false, progress: false, deviations: false, bookings: false, wbs: false };
   const before = structuredClone(modules);
   assert.deepEqual(navHubs(modules).map(hub => [hub.id, hub.items]), [
-    ['regia', ['today', 'overview']],
+    ['regia', ['today', 'exceptions', 'overview']],
     ['assurance', ['handover', 'areas', 'certifications']],
     ['logistics', ['places', 'assets', 'tools']],
     ['governance', ['client_messages', 'impacts']],
@@ -46,7 +46,7 @@ test('navHubs filters explicit denials, omits emptied hubs and never mutates its
   assert.deepEqual(modules, before);
   // Mutating a result never leaks into the frozen model.
   const result = navHubs(); result[0].items.push('synthetic');
-  assert.deepEqual(navHubs()[0].items, ['today', 'overview', 'lookahead']);
+  assert.deepEqual(navHubs()[0].items, ['today', 'exceptions', 'overview', 'lookahead']);
 });
 
 test('hubForView maps each hub view to its hub and nothing else', () => {
@@ -167,7 +167,9 @@ test('ITP and Punch list are the epic views in the shell; Lookahead and Exceptio
   assert.deepEqual(regia, ['today', 'exceptions', 'overview', 'lookahead']);
   assert.deepEqual(navHubs({ quality: true }).find(hub => hub.id === 'regia').items,
     ['today', 'exceptions', 'overview', 'lookahead']);
-  assert.deepEqual(navHubs({ tasks: false }).find(hub => hub.id === 'regia').items, ['today', 'overview']);
+  // Exceptions is not aliased to quality or tasks (S4-I1): denying tasks
+  // hides only lookahead from La Regia.
+  assert.deepEqual(navHubs({ tasks: false }).find(hub => hub.id === 'regia').items, ['today', 'exceptions', 'overview']);
   const assurance = NAV_HUBS.find(hub => hub.id === 'assurance').items;
   assert.equal(assurance[0], 'itp');
   assert.deepEqual(navHubs({ quality: true }).find(hub => hub.id === 'assurance').items.slice(0, 4),

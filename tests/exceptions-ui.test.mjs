@@ -93,7 +93,7 @@ test('exceptions message keys exist in IT and EN with the required dashboard nam
   assert.equal(exceptionUrgencyKey('unknown'), 'exceptionsUrgencyAttention');
 });
 
-test('exceptions sits in La Regia as the second entry, keeps the mobile bar at six slots and follows the quality grant', () => {
+test('exceptions sits in La Regia as the second entry, keeps the mobile bar at six slots and does not follow the quality grant (S4-I1)', () => {
   assert.equal(initialView({ width: 390, hash: '#exceptions' }), 'exceptions');
   assert.equal(initialView({ width: 1440, hash: '#exceptions' }), 'exceptions');
   assert.equal(NAV_ITEMS.includes('exceptions'), true);
@@ -101,10 +101,12 @@ test('exceptions sits in La Regia as the second entry, keeps the mobile bar at s
   assert.deepEqual(navHubs({ quality: true }).find(hub => hub.id === 'regia').items,
     ['today', 'exceptions', 'overview', 'lookahead']);
   assert.deepEqual(navHubs().find(hub => hub.id === 'regia').items,
-    ['today', 'overview', 'lookahead']);
+    ['today', 'exceptions', 'overview', 'lookahead']);
+  // No alias and no module of its own: visible with quality off or absent;
+  // the server gates each rule section instead.
   assert.deepEqual(visibleModules(['exceptions'], { quality: true }), ['exceptions']);
-  assert.deepEqual(visibleModules(['exceptions'], { quality: false }), []);
-  assert.deepEqual(visibleModules(['exceptions'], {}), []);
+  assert.deepEqual(visibleModules(['exceptions'], { quality: false }), ['exceptions']);
+  assert.deepEqual(visibleModules(['exceptions'], {}), ['exceptions']);
   assert.equal(MOBILE_BAR.includes('exceptions'), false);
   assert.equal(MOBILE_BAR.length, 5);
   const icon = key => `<i>${key}</i>`;
@@ -112,7 +114,7 @@ test('exceptions sits in La Regia as the second entry, keeps the mobile bar at s
   const more = renderMoreMenu({ modules: { quality: true }, icon, t });
   assert.match(more, /data-hub="regia"[\s\S]*href="#exceptions"[\s\S]*href="#overview"[\s\S]*href="#lookahead"/);
   const denied = renderMoreMenu({ modules: {}, icon, t });
-  assert.doesNotMatch(denied, /href="#exceptions"/);
+  assert.match(denied, /href="#exceptions"/);
 });
 
 test('the ribbon reports urgency counts and the unavailable rules cell', () => {
@@ -339,6 +341,11 @@ test('filters select rule and urgency, the toolbar switches to all accessible si
   assert.match(toolbar, /Soglie: NCR &gt;7g · Corr\. &gt;7g/);
   assert.match(toolbar, /data-command="exceptions-reload"/);
   assert.doesNotMatch(exceptionsToolbarMarkup(data, {}, ctx()), /data-exceptions-scope checked/);
+  // S4-I1: a server-gated coverage limits the rule filter to readable rules.
+  const gated = exceptionsToolbarMarkup(
+    makeData({ coverage: makeCoverage() }), {}, ctx());
+  assert.match(gated, /<option value="task_overdue">/);
+  assert.doesNotMatch(gated, /<option value="ncr_open_overdue">/);
 
   const empty = exceptionsContentMarkup(data, { rule: 'punch_blocking_open' }, ctx());
   assert.match(empty, /class="empty"/);
@@ -924,7 +931,7 @@ test('source writes, tasks, work-day imports and return-to-origin invalidate the
 
 test('the service worker, browser allowlists and styles ship the exceptions module', () => {
   assert.match(swSource, /'\.\/exceptions-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-158';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-159';/);
   const version = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(version >= 136, `cache version ${version}`);
   assert.match(browserC03, /'exceptions-ui\.mjs'/);

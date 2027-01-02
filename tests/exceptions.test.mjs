@@ -1312,8 +1312,126 @@ for (const driver of ['sqlite', 'pg']) test(`exceptions dashboard ${driver === '
     const clear = checked(await response(`site_id=${clearSite.id}`, { cookie: clearUser.cookie }));
     assert.equal(clear.allClear, true);
     assert.equal(clear.coverage.complete, false);
-    assert.equal(clear.coverage.rules.length, 10);
+    // S4-I1: the declared coverage is gated like the rules — the viewer above
+    // may read only the three task rules, so only those are declared to them.
+    assert.deepEqual(clear.coverage.rules.map(entry => entry.id),
+      ['commitments_missed_no_reason', 'task_overdue', 'verification_stalled']);
     assert.equal(clear.coverage.notCovered.length, 3);
+  });
+
+  await t.test('capability gating: quality, impacts, workforce_names, progress, documents/registry (S4-I1)', async () => {
+    const site = await newSite('capability-gating');
+    const secretNcr = await ncr(site, { daysAgo: 9, severity: 'critical', title: 'Secret quality title' });
+    const overdueTask = await dueTask(site, { title: 'Visible overdue task', dueDay: day(-3) });
+    const stalledTask = await dueTask(site, { title: 'Visible stalled task', status: 'to_verify' });
+    await taskEvent(stalledTask.id, { daysAgo: 6 });
+    const commitmentTask = await task(site, 'Visible commitment task');
+    await commitment(site, commitmentTask.id, {
+      promisedDay: day(-4), reasonCode: 'to_determine', note: 'Synthetic pending', closedDaysAgo: 4,
+    });
+    await db.run(`INSERT INTO cost_impacts (id, site_id, title, status, created_by, created_at)
+      VALUES (?, ?, 'Secret impact title', 'open', ?, ?)`,
+    randomUUID(), site.id, auth.users.owner.id, instant(2));
+    const placeId = await place(site);
+    const progressId = await progressItem(site, { plannedStart: null });
+    const plannedItp = await itp(site, { status: 'planned', progressItemId: progressId, placeId });
+    const readyItp = await itp(site, { status: 'ready', progressItemId: progressId, placeId, daysAgo: 1 });
+    const company = await companyRow(site);
+    const handoverPlace = await place(site, 'Handover gating zone');
+    const punchItem = await punch(site, handoverPlace, company.id, { daysAgo: 1, title: 'Gated punch' });
+    await publishHandover(site, 'place', handoverPlace);
+    void placeId;
+
+    const absent = (body, secrets) => {
+      const dump = JSON.stringify(body);
+      for (const secret of secrets) assert.ok(!dump.includes(secret), secret);
+    };
+    const member = async (label, role, setup) => {
+      const user = await addUser(label);
+      await addMember(site, user.user, role);
+      await setup(user.user);
+      return user;
+    };
+
+    // Quality OFF (standard preset viewer): API 200, quality sections and
+    // coverage entries absent, no NCR data; task sections present.
+    const noQuality = await member('gate-no-quality', 'viewer', async () => {});
+    const qualityOff = checked(await response(`site_id=${site.id}`, { cookie: noQuality.cookie }));
+    assert.deepEqual(qualityOff.rules.map(rule => rule.id).filter(id =>
+      ['ncr_open_overdue', 'wir_pending_inspection', 'itp_hold_blocking', 'punch_blocking_open'].includes(id)), []);
+    assert.deepEqual(qualityOff.coverage.rules.map(entry => entry.id).filter(id =>
+      ['ncr_open_overdue', 'wir_pending_inspection', 'itp_hold_blocking', 'punch_blocking_open'].includes(id)), []);
+    absent(qualityOff, [secretNcr.id, 'Secret quality title', plannedItp.id, punchItem.id, 'Secret impact title']);
+    assert.equal(qualityOff.claims, undefined);
+
+    // Quality ON (explicit grant): behaviour unchanged for the quality rules.
+    const withQuality = await member('gate-quality', 'editor', async user => {
+      await grant(site, user, 'quality');
+      await grant(site, user, 'workforce_names');
+      await grant(site, user, 'documents');
+      await grant(site, user, 'registry');
+    });
+    const qualityOn = checked(await response(`site_id=${site.id}&rule=ncr_open_overdue`, { cookie: withQuality.cookie }));
+    assert.deepEqual(qualityOn.rules[0].items.map(item => item.id), [secretNcr.id]);
+
+    // impacts OFF: cost-impact rows never appear in the aggregate, with or
+    // without the grant (the aggregate reads no cost source and has no
+    // claims section).
+    const noImpacts = await member('gate-no-impacts', 'editor', async user => {
+      await grant(site, user, 'quality');
+      await deny(site, user, 'impacts');
+    });
+    const impactsOff = checked(await response(`site_id=${site.id}`, { cookie: noImpacts.cookie }));
+    assert.equal(impactsOff.status ?? 'ok', 'ok');
+    absent(impactsOff, ['Secret impact title', 'claims']);
+    assert.equal(impactsOff.claims, undefined);
+
+    // workforce_names OFF: task/commitment sections stay, personal names go.
+    const unnamed = await member('gate-unnamed', 'editor', async user => {
+      await deny(site, user, 'workforce_names');
+    });
+    const unnamedBody = checked(await response(`site_id=${site.id}`, { cookie: unnamed.cookie }));
+    absent(unnamedBody, ['Synthetic executor', 'Synthetic verifier', 'Synthetic crew']);
+    const overdueRule = unnamedBody.rules.find(rule => rule.id === 'task_overdue');
+    assert.ok(overdueRule.items.some(item => item.id === overdueTask.id));
+    assert.ok(overdueRule.items.every(item => !Object.hasOwn(item.meta, 'executor')
+      && !Object.hasOwn(item.meta, 'verifier')));
+    const commitmentRule = unnamedBody.rules.find(rule => rule.id === 'commitments_missed_no_reason');
+    assert.ok(commitmentRule.items.length > 0);
+    assert.ok(commitmentRule.items.every(item => !Object.hasOwn(item.meta, 'responsibleName')));
+    // Named again with the grant: names return (owner-equivalent path).
+    const namedBody = checked(await response(`site_id=${site.id}&rule=task_overdue`, { cookie: withQuality.cookie }));
+    assert.equal(namedBody.rules[0].items[0].meta.executor, 'Synthetic executor');
+
+    // progress OFF (quality ON): planned holds disappear, active holds keep
+    // no progress title/plan.
+    const noProgress = await member('gate-no-progress', 'editor', async user => {
+      await grant(site, user, 'quality');
+      await deny(site, user, 'progress');
+    });
+    const progressOff = checked(await response(`site_id=${site.id}&rule=itp_hold_blocking`, { cookie: noProgress.cookie }));
+    assert.deepEqual(progressOff.rules[0].items.map(item => item.id), [readyItp.id]);
+    assert.equal(progressOff.rules[0].items[0].meta.progressTitle, null);
+    assert.equal(progressOff.rules[0].items[0].meta.plannedStart, null);
+    absent(progressOff, ['Synthetic activity']);
+
+    // documents + registry OFF (quality ON): the punch item stays but the
+    // handover signal and the registry owner name do not reach it.
+    const noDocsRegistry = await member('gate-no-docs', 'editor', async user => {
+      await grant(site, user, 'quality');
+      await deny(site, user, 'documents');
+      await deny(site, user, 'registry');
+    });
+    const punchOff = checked(await response(`site_id=${site.id}&rule=punch_blocking_open`, { cookie: noDocsRegistry.cookie }));
+    const gatedPunch = punchOff.rules[0].items.find(item => item.id === punchItem.id);
+    assert.ok(gatedPunch, 'punch item present');
+    assert.equal(Object.hasOwn(gatedPunch.meta, 'inPublishedHandover'), false);
+    assert.equal(Object.hasOwn(gatedPunch.expectedOwner, 'name'), false);
+    assert.notEqual(gatedPunch.urgency, 'critical');
+    const punchOn = checked(await response(`site_id=${site.id}&rule=punch_blocking_open`, { cookie: withQuality.cookie }));
+    const namedPunch = punchOn.rules[0].items.find(item => item.id === punchItem.id);
+    assert.equal(namedPunch.meta.inPublishedHandover, true);
+    assert.equal(namedPunch.urgency, 'critical');
   });
 });
 

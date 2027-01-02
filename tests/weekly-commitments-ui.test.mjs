@@ -797,8 +797,8 @@ test('the shell wires lookahead as the third La Regia entry, online-only and wit
   assert.equal(navLabel('lookahead'), 'lookahead');
   assert.equal(messages.it.lookahead, 'Lookahead settimanale');
   assert.equal(messages.en.lookahead, 'Weekly lookahead');
-  assert.deepEqual(navHubs().find(hub => hub.id === 'regia').items, ['today', 'overview', 'lookahead']);
-  assert.deepEqual(navHubs({ tasks: false }).find(hub => hub.id === 'regia').items, ['today', 'overview']);
+  assert.deepEqual(navHubs().find(hub => hub.id === 'regia').items, ['today', 'exceptions', 'overview', 'lookahead']);
+  assert.deepEqual(navHubs({ tasks: false }).find(hub => hub.id === 'regia').items, ['today', 'exceptions', 'overview']);
   assert.deepEqual(visibleModules(['lookahead'], { tasks: true }), ['lookahead']);
   assert.deepEqual(visibleModules(['lookahead'], { tasks: false }), []);
 
@@ -1780,7 +1780,7 @@ test('409 WEEK_OUTCOMES_OPEN shows taken commitments to close and does not retry
 
 test('the service worker, browser allowlists and styles ship the lookahead module', () => {
   assert.match(swSource, /'\.\/weekly-commitments-ui\.mjs'/);
-  assert.match(swSource, /const VERSION = 'siteassistant-v15-158';/);
+  assert.match(swSource, /const VERSION = 'siteassistant-v15-159';/);
   const swVersion = Number(/const VERSION = 'siteassistant-v15-(\d+)'/.exec(swSource)?.[1]);
   assert.ok(swVersion >= 136, `cache version ${swVersion}`);
   assert.match(browserC03, /'weekly-commitments-ui\.mjs'/);
