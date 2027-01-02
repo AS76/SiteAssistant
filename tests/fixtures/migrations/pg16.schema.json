@@ -4506,6 +4506,10 @@
     "definition": "CREATE INDEX invitation_requests_access_due ON invitation_requests USING btree (access_expires_at) WHERE (status = ANY (ARRAY['activated'::text, 'suspended'::text]))",
     "valid": true
   },
+  "index invitation_requests_approval_ref_unique": {
+    "definition": "CREATE UNIQUE INDEX invitation_requests_approval_ref_unique ON invitation_requests USING btree (approval_ref) WHERE (approval_ref IS NOT NULL)",
+    "valid": true
+  },
   "index invitation_requests_live_subject": {
     "definition": "CREATE UNIQUE INDEX invitation_requests_live_subject ON invitation_requests USING btree (subject_email_hmac) WHERE (status = ANY (ARRAY['requested'::text, 'verified'::text, 'approved'::text, 'issued'::text, 'activated'::text, 'suspended'::text]))",
     "valid": true
