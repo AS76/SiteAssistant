@@ -1,0 +1,474 @@
+// Tests for scripts/codex-review-gate.sh, the gate that turns the Codex
+// pull-request review into the required `codex-review` status check.
+// Pure Node: no network, no dependencies. `gh`, `date` and `sleep` are faked
+// through a temporary PATH so the gate's GitHub API calls and its adaptive
+// clock are observable and deterministic.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const REPO_DIR = join(import.meta.dirname, '..');
+const SCRIPT = join(REPO_DIR, 'scripts', 'codex-review-gate.sh');
+
+const HEAD = 'c64c36154b9937cf1d5afbd5b1605ad79827ed59';
+const SHORT = HEAD.slice(0, 10);
+const OTHER_SHA = '007b7fbd167fe8f47a6aae6bc20f265f917a8d80';
+const HEAD_DATE = '2027-01-01T22:50:00Z';
+
+const botSummary = ({
+  sha = HEAD,
+  status = 'completed',
+  unresolved = false,
+  updated = '2027-01-01T23:00:00Z',
+} = {}) => ({
+  user: { login: 'chatgpt-codex-connector[bot]' },
+  created_at: updated,
+  updated_at: updated,
+  body: '<!-- codex-review-state:v1 ' + JSON.stringify({
+    code_review: {
+      commit_sha: sha,
+      has_any_findings: unresolved,
+      has_unresolved_findings: unresolved,
+      status,
+    },
+  }) + ' -->',
+});
+
+const botReceipt = ({ short = SHORT, created = '2027-01-01T23:00:01Z' } = {}) => ({
+  user: { login: 'chatgpt-codex-connector[bot]' },
+  created_at: created,
+  updated_at: created,
+  body: '<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn\'t find any major issues. Chef\'s kiss.\n\n**Reviewed commit:** `' + short + '`',
+});
+
+const userRequest = ({ created = '2027-01-01T22:55:00Z', body = '@codex review' } = {}) => ({
+  user: { login: 'some-user' },
+  created_at: created,
+  updated_at: created,
+  body,
+});
+
+const botReview = ({ sha = HEAD, submitted = '2027-01-01T23:00:00Z' } = {}) => ({
+  user: { login: 'chatgpt-codex-connector[bot]' },
+  commit_id: sha,
+  state: 'APPROVED',
+  submitted_at: submitted,
+});
+
+// The summary comment exactly as the connector posts it for an automatic
+// review (observed on PR #454/#455/#457): a hidden state block plus a
+// visible completion row naming the reviewed commit short sha.
+const autoSummary = ({
+  sha = HEAD,
+  updated = '2027-01-01T23:00:00Z',
+  completedAt = '2027-01-01T22:59:59.449491Z',
+  trigger = 'PR opened',
+} = {}) => ({
+  user: { login: 'chatgpt-codex-connector[bot]' },
+  created_at: updated,
+  updated_at: updated,
+  body: '<!-- codex-pull-request-review-summary -->\n'
+    + '<!-- codex-review-state:v1 ' + JSON.stringify({
+      code_review: {
+        commit_sha: sha,
+        has_any_findings: false,
+        has_unresolved_findings: false,
+        status: 'completed',
+      },
+      security_review: { commit_sha: null, has_any_findings: null, has_unresolved_findings: null, status: null },
+    }) + ' -->\n\n'
+    + '<details>\n<summary><strong>Codex Review Summary</strong>: ✅ Completed</summary>\n\n'
+    + 'This comment shows the latest Codex review activity on this pull request.\n\n'
+    + '| Review | Status | Commit | Review trigger |\n'
+    + '| --- | --- | --- | --- |\n'
+    + '| 📝 **Code Review** | ✅ **Completed** <relative-time datetime="' + completedAt + '">' + completedAt + '</relative-time> | `' + sha.slice(0, 7) + '` | ' + trigger + ' |\n',
+});
+
+function makeFakeBin({ clockFile, fixturesDir }) {
+  const bin = mkdtempSync(join(tmpdir(), 'codex-gate-bin-'));
+  const gh = [
+    '#!/usr/bin/env bash',
+    'set -u',
+    'if [ "${1:-}" = "pr" ]; then',
+    '  if [ -f "$GH_FIXTURES/api_fail" ]; then echo "gh: simulated API failure" >&2; exit 1; fi',
+    '  cat "$GH_FIXTURES/headoid"',
+    '  exit $?',
+    'fi',
+    'if [ "${1:-}" = "api" ]; then',
+    '  if [ -f "$GH_FIXTURES/api_fail" ]; then echo "gh: simulated API failure" >&2; exit 1; fi',
+    '  case "$*" in',
+    '    *"--paginate"*) cat "$GH_FIXTURES/comments"; exit $? ;;',
+    '    *"commits/"*) cat "$GH_FIXTURES/commit_date"; exit $? ;;',
+    '    *"pulls/"*"/reviews"*) cat "$GH_FIXTURES/reviews"; exit $? ;;',
+    '  esac',
+    'fi',
+    'echo "fake gh: unexpected arguments: $*" >&2',
+    'exit 1',
+  ].join('\n');
+  const date = [
+    '#!/usr/bin/env bash',
+    'set -u',
+    'case "$*" in',
+    '  *%FT%TZ*) echo "2027-01-02T00:00:00Z" ;;',
+    '  *) cat "$FAKE_CLOCK" ;;',
+    'esac',
+  ].join('\n');
+  const sleep = [
+    '#!/usr/bin/env bash',
+    'set -u',
+    'printf \'%s\' "$(( $(cat "$FAKE_CLOCK") + ${1:-0} ))" > "$FAKE_CLOCK"',
+  ].join('\n');
+  for (const [name, content] of [['gh', gh], ['date', date], ['sleep', sleep]]) {
+    writeFileSync(join(bin, name), content);
+    chmodSync(join(bin, name), 0o755);
+  }
+  return { bin, clockFile, fixturesDir };
+}
+
+function setup({ comments = [], reviews = [], summary = false } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'codex-gate-'));
+  const fixturesDir = join(dir, 'fixtures');
+  mkdirSync(fixturesDir);
+  const clockFile = join(dir, 'clock');
+  writeFileSync(clockFile, '1000000');
+  writeFileSync(join(fixturesDir, 'headoid'), HEAD + '\n');
+  writeFileSync(join(fixturesDir, 'commit_date'), HEAD_DATE + '\n');
+  writeFileSync(join(fixturesDir, 'comments'), JSON.stringify(comments));
+  writeFileSync(join(fixturesDir, 'reviews'), JSON.stringify(reviews));
+  const { bin } = makeFakeBin({ clockFile, fixturesDir });
+  const stepSummary = join(dir, 'step-summary.md');
+  const env = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    REPO: 'octo-checks/demos',
+    PR: '1',
+    HEAD,
+    GATE_PR_ACTION: 'synchronize',
+    GATE_TIMEOUT_SECONDS: '70',
+    GATE_REVIEW_TIMEOUT_SECONDS: '6',
+    GATE_REQUEST_GRACE_SECONDS: '0',
+    GATE_WARN_AFTER_SECONDS: '60',
+    FAKE_CLOCK: clockFile,
+    GH_FIXTURES: fixturesDir,
+  };
+  if (summary) env.GITHUB_STEP_SUMMARY = stepSummary;
+  const run = (mode = 'wait', overrides = {}) =>
+    spawnSync('bash', [SCRIPT, mode], {
+      env: { ...env, ...overrides },
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+  return { dir, fixturesDir, bin, env, stepSummary, run };
+}
+
+function stats(stdout) {
+  const line = stdout.split(/\r?\n/).find((l) => l.startsWith('GATE_STATS '));
+  assert.ok(line, `no GATE_STATS line in output:\n${stdout}`);
+  const fields = {};
+  for (const part of line.slice('GATE_STATS '.length).split(' ')) {
+    const [key, value] = part.split('=');
+    if (key) fields[key] = value === undefined ? true : value;
+  }
+  return fields;
+}
+
+// 1. clean state + clean receipt comment -> exit 0, counted gh calls, summary.
+test('wait: a clean state with a receipt comment for HEAD exits 0', () => {
+  const { run, stepSummary } = setup({
+    comments: [botSummary(), botReceipt()],
+    summary: true,
+  });
+  const res = run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+  const s = stats(res.stdout);
+  assert.equal(s.polls, '1');
+  // commit date + head check + comments; no reviews call (receipt proves it).
+  assert.equal(s.gh_calls, '3');
+  assert.equal(s.result, 'clean');
+  assert.equal(s.request, 'no');
+  const summaryText = readFileSync(stepSummary, 'utf8');
+  assert.match(summaryText, /### Codex review gate/);
+  assert.match(summaryText, new RegExp('head: `' + HEAD + '`'));
+  assert.match(summaryText, /- action: synchronize/);
+  assert.match(summaryText, /- result: clean/);
+  assert.match(summaryText, /- first receipt: 2027-01-01T23:00:01Z/);
+});
+
+// 2. findings state -> exit 1.
+test('wait: unresolved findings exit 1', () => {
+  const { run } = setup({ comments: [botSummary({ unresolved: true })] });
+  const res = run();
+  assert.equal(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=findings/);
+  assert.equal(stats(res.stdout).result, 'findings');
+});
+
+// 3. failed state -> exit 5.
+test('wait: a failed review exits 5', () => {
+  const { run } = setup({ comments: [botSummary({ status: 'failed' })] });
+  const res = run();
+  assert.equal(res.status, 5, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=failed/);
+});
+
+// 4. no state and no request, grace disabled -> total timeout exit 3.
+test('wait: no state and no request with grace disabled times out (exit 3)', () => {
+  const { run } = setup({ comments: [], reviews: [] });
+  const res = run('wait', { GATE_TIMEOUT_SECONDS: '5', GATE_REVIEW_TIMEOUT_SECONDS: '900' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=timeout/);
+  assert.doesNotMatch(res.stdout, /RESULT=no_request/);
+  assert.equal(stats(res.stdout).polls, '2');
+});
+
+// 4b. grace enabled, action=synchronize, no request -> no_request exit 6.
+test('wait: grace enabled and synchronize without a request exits 6 (no_request)', () => {
+  const { run } = setup({ comments: [] });
+  const res = run('wait', { GATE_REQUEST_GRACE_SECONDS: '5' });
+  assert.equal(res.status, 6, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=no_request/);
+  assert.equal(stats(res.stdout).result, 'no_request');
+});
+
+// 5. request present + no state -> timeout_review exit 3 under small limits.
+test('wait: a request without a state waits for the review deadline (timeout_review)', () => {
+  const { run } = setup({ comments: [userRequest()] });
+  const res = run();
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  const s = stats(res.stdout);
+  assert.equal(s.request, 'yes');
+  assert.equal(s.result, 'timeout_review');
+});
+
+// 6. state for a different SHA is ignored -> not clean.
+test('wait: a state bound to another SHA is ignored (missing -> timeout)', () => {
+  const { run } = setup({
+    comments: [
+      botSummary({ sha: OTHER_SHA }),
+      botReceipt({ short: OTHER_SHA.slice(0, 10) }),
+    ],
+  });
+  const res = run('wait', { GATE_TIMEOUT_SECONDS: '5', GATE_REVIEW_TIMEOUT_SECONDS: '900' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+  assert.match(res.stdout, /RESULT=timeout/);
+});
+
+// 7. completed clean state without proof -> unverified, never clean.
+test('wait: a clean state without receipt or review proof stays unverified (timeout_review)', () => {
+  const { run } = setup({ comments: [botSummary()], reviews: [] });
+  const res = run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /unverified/);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+});
+
+// 7b. completed clean state with a PR review object proof for HEAD -> clean.
+test('wait: a clean state proven by a PR review object for HEAD exits 0', () => {
+  const { run } = setup({ comments: [botSummary()], reviews: [botReview()] });
+  const res = run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+  // commit date + head check + comments + reviews.
+  assert.equal(stats(res.stdout).gh_calls, '4');
+});
+
+// 7c. automatic reviews publish only the summary comment (observed on
+// PR #454/#455/#457): its SHA-bound completion row is the proof.
+test('wait: an automatic review summary with a completion row for HEAD exits 0', () => {
+  const { run } = setup({ comments: [autoSummary()], reviews: [] });
+  const res = run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+  const s = stats(res.stdout);
+  assert.equal(s.request, 'auto');
+  assert.equal(s.result, 'clean');
+  // No receipt and no review object: only the summary proves it.
+  assert.equal(s.gh_calls, '3');
+});
+
+// 7d. the summary row is not proof when the completion predates the head
+// commit (a state that kept the flags of an older review, as on PR #141).
+test('wait: a summary completion row older than the head commit stays unverified', () => {
+  const { run } = setup({
+    comments: [autoSummary({ completedAt: '2027-01-01T22:49:59Z' })],
+    reviews: [],
+  });
+  const res = run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /unverified/);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+});
+
+// 7e. the summary row naming another commit is not proof for HEAD.
+test('wait: a summary completion row for another SHA stays unverified', () => {
+  const { run } = setup({
+    comments: [autoSummary({ sha: OTHER_SHA, updated: '2027-01-01T23:00:00Z' })],
+    reviews: [],
+  });
+  const res = run('wait', { GATE_PR_ACTION: 'opened', GATE_TIMEOUT_SECONDS: '5', GATE_REVIEW_TIMEOUT_SECONDS: '900' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+});
+
+// 7f. the summary row is not proof on the request path (synchronize), where
+// the bot posts receipt comments (observed on PR #448/#449/#452/#453/#456).
+test('wait: a bare summary without a receipt is not clean on the synchronize path', () => {
+  const { run } = setup({ comments: [autoSummary()], reviews: [] });
+  const res = run('wait', { GATE_PR_ACTION: 'synchronize' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /unverified/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+});
+
+// 8. paginated comments: two concatenated JSON arrays, state on page 2.
+test('wait: a state on the second comments page is parsed (concatenated arrays)', () => {
+  const { fixturesDir, run } = setup({ comments: [] });
+  const pages = JSON.stringify([botReceipt()]) + '\n' + JSON.stringify([botSummary()]);
+  writeFileSync(join(fixturesDir, 'comments'), pages);
+  const res = run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+});
+
+// 9. HEAD_MOVED via a different branch head -> exit 2 before any success.
+test('wait: a moved head exits 2 even with a clean receipt', () => {
+  const { fixturesDir, run } = setup({ comments: [botSummary(), botReceipt()] });
+  writeFileSync(join(fixturesDir, 'headoid'), OTHER_SHA + '\n');
+  const res = run();
+  assert.equal(res.status, 2, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=head_moved/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+  assert.equal(stats(res.stdout).result, 'head_moved');
+});
+
+// 10. opened/ready_for_review without a request wait; synchronize fails fast.
+test('wait: opened and ready_for_review without a request wait (no no_request)', () => {
+  for (const action of ['opened', 'ready_for_review']) {
+    const { run } = setup({ comments: [] });
+    const res = run('wait', { GATE_PR_ACTION: action, GATE_REQUEST_GRACE_SECONDS: '5' });
+    assert.equal(res.status, 3, res.stdout + res.stderr);
+    assert.match(res.stdout, /RESULT=timeout_review/);
+    assert.doesNotMatch(res.stdout, /RESULT=no_request/);
+    assert.equal(stats(res.stdout).request, 'auto');
+  }
+});
+
+test('wait: synchronize without a request fails fast when grace is enabled', () => {
+  const { run } = setup({ comments: [] });
+  const res = run('wait', { GATE_REQUEST_GRACE_SECONDS: '5' });
+  assert.equal(res.status, 6, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=no_request/);
+});
+
+// 10b. reopened behaves like synchronize: request-required when grace is on.
+test('wait: reopened without a request exits no_request when grace is enabled', () => {
+  const { run } = setup({ comments: [] });
+  const res = run('wait', { GATE_PR_ACTION: 'reopened', GATE_REQUEST_GRACE_SECONDS: '5' });
+  assert.equal(res.status, 6, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=no_request/);
+});
+
+// 12. a state older than a newer request is stale -> pending, not clean.
+test('wait: a newer re-review request makes an older clean state stale', () => {
+  const { run } = setup({
+    comments: [
+      botSummary({ updated: '2027-01-01T23:00:00Z' }),
+      botReceipt({ created: '2027-01-01T23:00:01Z' }),
+      userRequest({ created: '2027-01-01T23:10:00Z' }),
+    ],
+  });
+  const res = run();
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+});
+
+// 12b. a request older than the state does not block the clean verdict.
+test('wait: a request older than the state keeps the clean verdict', () => {
+  const { run } = setup({
+    comments: [
+      userRequest({ created: '2027-01-01T22:55:00Z' }),
+      botSummary({ updated: '2027-01-01T23:00:00Z' }),
+      botReceipt({ created: '2027-01-01T23:00:01Z' }),
+    ],
+  });
+  const res = run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+  const s = stats(res.stdout);
+  assert.equal(s.request, 'yes');
+  assert.equal(s.result, 'clean');
+});
+
+// 13. repeated API failures are distinguishable from an empty comment list.
+test('wait: three consecutive API failures exit 4 (api_error)', () => {
+  const { fixturesDir, run } = setup({ comments: [] });
+  writeFileSync(join(fixturesDir, 'api_fail'), '1');
+  const res = run('wait', { GATE_TIMEOUT_SECONDS: '1300', GATE_REVIEW_TIMEOUT_SECONDS: '900' });
+  assert.equal(res.status, 4, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=api_error/);
+  assert.equal(stats(res.stdout).polls, '3');
+});
+
+// 11. adaptive cadence: poll count per schedule and measured gh calls.
+test('wait: the adaptive cadence polls 30/60/120 s and spends fewer gh calls than a fixed 30 s baseline', () => {
+  const { run } = setup({ comments: [] });
+  const res = run('wait', {
+    GATE_TIMEOUT_SECONDS: '1300',
+    GATE_REVIEW_TIMEOUT_SECONDS: '900',
+    GATE_WARN_AFTER_SECONDS: '60',
+  });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=timeout/);
+  const s = stats(res.stdout);
+  // Polls at 0,30,...,300 (11), then 360,...,600 (5), then 720,...,1320 (6).
+  assert.equal(s.polls, '22');
+  // One commit-date call plus two calls per poll; no review fetch (never clean).
+  assert.equal(s.gh_calls, '45');
+  // A fixed 30 s cadence over the same 1320 s would need 45 polls = 91 calls.
+  assert.ok(Number(s.gh_calls) < 91, `gh_calls ${s.gh_calls} not below the fixed-30s baseline of 91`);
+  // The single warning line appears exactly once.
+  assert.equal((res.stdout.match(/no receipt for /g) || []).length, 1);
+});
+
+// check mode: single evaluation.
+test('check: evaluates once and exits 0 on a clean receipt', () => {
+  const { run } = setup({ comments: [botSummary(), botReceipt()] });
+  const res = run('check');
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /verdict=clean/);
+  assert.match(res.stdout, /RESULT=clean/);
+});
+
+test('check: exits 1 on findings and 5 on failed', () => {
+  const findings = setup({ comments: [botSummary({ unresolved: true })] });
+  const r1 = findings.run('check');
+  assert.equal(r1.status, 1, r1.stdout + r1.stderr);
+  assert.match(r1.stdout, /verdict=findings/);
+  const failed = setup({ comments: [botSummary({ status: 'failed' })] });
+  const r2 = failed.run('check');
+  assert.equal(r2.status, 5, r2.stdout + r2.stderr);
+  assert.match(r2.stdout, /verdict=failed/);
+});
+
+test('check: a moved head exits 2', () => {
+  const { fixturesDir, run } = setup({ comments: [botSummary(), botReceipt()] });
+  writeFileSync(join(fixturesDir, 'headoid'), OTHER_SHA + '\n');
+  const res = run('check');
+  assert.equal(res.status, 2, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=head_moved/);
+});
+
+test('an unknown mode exits 64', () => {
+  const { env } = setup({});
+  const res = spawnSync('bash', [SCRIPT, 'nonsense'], { env, encoding: 'utf8' });
+  assert.equal(res.status, 64);
+});
