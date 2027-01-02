@@ -185,3 +185,121 @@ cmp "$D/manifest1.json" "$D/manifest2.json"
 node --test tests/d7-recoverability.test.mjs
 node tests/check-discovery.mjs
 ```
+
+## 9. Addendum 2027-01-02 — G2 evidence gaps (branch `test/g2-evidence-gaps`)
+
+This addendum closes, as far as isolated environments safely allow, the two
+items §8 left open. Base commit for the probes:
+`3b6193ec444dc54d08424c2da7eb224d2d528a16` (`origin/main` at branch creation).
+All work ran on disposable data under a temporary directory outside the
+checkout; no repository `data/`, no shared or real database, no external
+service, and no network PostgreSQL server was involved. Local runtime for
+the probes was Node `v26.15.1`; the project runtime remains Node 24 (CI).
+
+### 9.A PostgreSQL-dialect reconstruction — verified now (PGlite only)
+
+- Method: new in-process `@electric-sql/pglite` instance, fresh schema
+  `g2probe` on the search path, existing loader `migrate(db, { driver: 'pg' })`
+  (`server/migrations/index.mjs:81`) with the placeholder adapter pattern of
+  `tests/migrations.test.mjs:120-132`. PGlite is the PostgreSQL dialect in
+  process; this is **not** evidence from a real external PostgreSQL server.
+- Observed: first pass applied `120` migrations (about 1.1 s); registry
+  `120` rows, min `001`, max `127`; second pass applied `0` and the registry
+  rows (version and `applied_at`) were identical. The reconstructed schema
+  held `159` base tables; `sites`, `tasks`, `users`, `diary`, `punch_items`
+  and `privacy_consent_events` existed and were empty. Pin: the new
+  `D7/G2` test in `tests/d7-recoverability.test.mjs` asserts exactly this
+  (applied count, version list ending at `127`, replay no-op, core tables
+  present).
+- Existing perimeter checks re-run in this session (explicit files only):
+  `node --test tests/d7-recoverability.test.mjs` (2 pass);
+  `node --test --test-name-pattern "PostgreSQL migrations initialize an empty PGlite schema" tests/migrations.test.mjs`
+  (1 pass — includes the catalog comparison against the committed SQLite
+  and PG16 snapshots in `tests/migrations.test.mjs:134-150`);
+  `node --test tests/demo-manifest.test.mjs` (36 pass, including the
+  PostgreSQL/PGlite build-and-verify and two-identical-builds subtests at
+  `tests/demo-manifest.test.mjs:274-296`);
+  `node tests/check-discovery.mjs` (269 files, 269 imports, 0 exclusions).
+- Demo seed on PGlite: on the same reconstructed database (after
+  `provisionDemoFixture`, then the demo and Northline seeders with
+  `DEMO_REFERENCE_DAY=2026-12-08`, the order of
+  `tests/demo-manifest.test.mjs:66-74`), seeding completed with
+  `sites 7, tasks 82`, and the manifest built and verified with
+  `dialect pg`, `152` tables, `0` differences (aggregate
+  `426f3fcb613491520a8453ce82a1b797448d56c53370b7b11d190c3f5bfb0a2f` for the
+  probe's `seedVersion`). So the full demo seed does **not** stop on
+  PGlite; it completes through the test-helper seeding path. The
+  `scripts/demo-rebuild.mjs` CLI itself was not run against PGlite (its
+  PostgreSQL mode needs a real `DATABASE_URL`).
+
+### 9.B Application rollback with the previous release — verified now (bounded)
+
+- Latest release tag in the clone: `v0.2.0`
+  (`e3132a15…`, an ancestor of the base commit). It ships `105` migration
+  files per dialect, max `112`; the current tree ships `120`, max `127`.
+- Input: a disposable current-schema demo database built in the temporary
+  directory with the §3 command (totals `sites 7, users 17, tasks 82,
+  diary 249, attachments 306, demo_seed_records 8892`; 152 tables,
+  14992 rows), then copied; the original was not the rollback target.
+- Old code against the copy: a detached temporary worktree of `v0.2.0`
+  opened the copy through its own `openDb(path, { driver: 'sqlite' })`
+  (default `migrate: true`). Observed: opened successfully;
+  `onMigrationsApplied` never fired (0 migrations applied); the registry
+  still held `120` rows with max `127` and versions `113`–`127` preserved —
+  no downgrade, no guard rejection; reads returned `sites 7, tasks 82,
+  diary 249` and first site code `FITT-01`. No error was raised.
+- Old server smoke: the `v0.2.0` server started on a second disposable
+  copy (loopback port `18787`, `DATA_DIR` pointing at the copy), logged
+  the HSE backfill notice and the listening line, answered
+  `GET /api/health` with `{"status":"ok","auth_bypass":false}`, and exited
+  cleanly on SIGTERM (exit `0`).
+- Old-release targeted smoke: `node --test tests/db-open.test.mjs` inside
+  the detached `v0.2.0` worktree passed `4/4`. Caveat: that file exercises
+  the old release against its own fresh databases, not against the
+  `127` copy; the copy-specific evidence is the open/read/server probe
+  above.
+- Write side-effect on the copy: the file hash changed after the old
+  `openDb` ran (it reseeds the HSE template catalogue, per
+  `server/db.mjs` in both releases), even though no migration ran and the
+  registry was unchanged. Rollback onto a newer schema is therefore not
+  strictly read-only.
+
+### 9.C Not verified, and why
+
+- **Real external PostgreSQL:** neither reconstruction nor rollback was run
+  against a real PostgreSQL server in this session; only in-process
+  PGlite (dialect-identical SQL, different deployment). Real-server
+  evidence remains the CI PostgreSQL jobs, cited in `ci.yml`, not
+  re-executed here.
+- **Full old-release behaviour on a `127` schema:** only startup, health,
+  and basic reads were exercised on the copy. Old-code writes, and the
+  semantics of columns/tables introduced by migrations `113`–`127`, were
+  not tested; a write path that assumes a `112`-era column set could
+  still fail. Only the single previous release `v0.2.0` was probed, not
+  every earlier release, and only on SQLite.
+- **Old worktree dependencies:** the detached checkout reused the current
+  tree's `node_modules` via symlink (the pinned versions differ slightly,
+  e.g. `@electric-sql/pglite` and `@simplewebauthn/server`). The startup
+  evidence carries that caveat; no `npm ci` was run in the old checkout.
+- **Demo-rebuild CLI on PostgreSQL/PGlite:** not run (needs
+  `DATABASE_URL`); the PGlite demo evidence used the test-helper seeding
+  path instead (§9.A).
+- Nothing here changes the G2 owner-gate decision. No product behaviour
+  was changed by this addendum; the only code change is the `D7/G2`
+  PGlite regression test.
+
+### Commands run for this addendum
+
+```sh
+DEMO_REFERENCE_DAY=2026-12-08 node probe-pg.mjs            # §9.A probe (temp dir)
+APP_ENV=demo DEMO_REFERENCE_DAY=2026-12-08 node scripts/demo-rebuild.mjs --database "$D/demo-current.db" --manifest "$D/manifest-current.json" --json
+git worktree add --detach "$D/old-v020" v0.2.0           # temporary, removed after the probe
+node probe-rollback.mjs "$D/rollback-copy.db"            # §9.B old openDb against the copy
+DATA_DIR="$D/rollback-server.db" PORT=18787 HOST=127.0.0.1 node old-v020/server/index.mjs  # + curl /api/health
+node --test tests/db-open.test.mjs                       # inside the v0.2.0 worktree
+node --test tests/d7-recoverability.test.mjs
+node --test --test-name-pattern "PostgreSQL migrations initialize an empty PGlite schema" tests/migrations.test.mjs
+node --test tests/demo-manifest.test.mjs
+node tests/check-discovery.mjs
+git worktree remove --force "$D/old-v020"; git worktree prune
+```
