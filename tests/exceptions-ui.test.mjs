@@ -624,7 +624,7 @@ test('viewer without the documents grant opens quality, WIR and ITP details with
   const context = {
     session: { user: { id: 'synthetic' } }, siteId: 'site-1',
     state: { memberAccess: {} }, role: () => 'viewer',
-    moduleVisible: name => name !== 'documents',
+    moduleVisible: name => name !== 'documents', documentsControl: () => false,
     t: key => messages.it[key] ?? key, esc, language: 'it',
     offline: false, navigator: { onLine: true },
     qualityReferenceCache: new Map(), qualityReferenceLoading: new Map(),

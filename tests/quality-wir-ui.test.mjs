@@ -775,6 +775,7 @@ test('the shell reads the linked progress item once, caches it and stays on the 
       session: { user: { id: 'user-1' } }, siteId: 'site-1', state: { memberAccess: {} },
       role: () => 'viewer',
       moduleVisible: name => name !== 'documents' && (name !== 'progress' || progress),
+      documentsControl: () => false,
       t, esc, language: 'it', offline: false, navigator: { onLine: true },
       wirPlacesCache: new Map(), wirNcrCache: new Map(),
       wirReferenceCache: new Map(), wirReferenceLoading: new Map(),
