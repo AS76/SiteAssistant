@@ -281,3 +281,4 @@ import './docs-version.test.mjs';
 import './f18-currency.test.mjs';
 import './s6-integrated-validation.test.mjs';
 import './d7-recoverability.test.mjs';
+import './codex-review-gate.test.mjs';

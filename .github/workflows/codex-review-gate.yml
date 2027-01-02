@@ -3,14 +3,24 @@ name: Codex review gate
 # Turns the Codex pull-request review into a required status check so that, with
 # native auto-merge enabled, a pull request lands without anyone watching it.
 #
-# The Codex bot reports its verdict only as a PR comment with a
-# `codex-review-state:v1` JSON block bound to a commit. The job below waits for a
-# receipt on the current head and fails unless the receipt is `completed` with no
-# unresolved findings. It never requests a review: a user or agent identity must
-# request it with `@codex review`. The check name is `codex-review`.
+# The Codex bot reports its verdict as a PR comment with a
+# `codex-review-state:v1` JSON block bound to a commit, plus proof for that
+# verdict: a receipt comment or a PR review object for manual requests, or the
+# summary's own SHA-bound completion row for automatic reviews. The job below
+# waits for an authentic clean receipt on the current head and fails unless
+# the receipt is `completed` with no unresolved findings and proves that exact
+# SHA. It never requests a review: the Codex bot ignores `@codex review`
+# posted by the GitHub Actions identity, so an explicit request must come from
+# a user or agent identity. Codex reviews opened and ready-for-review pull
+# requests automatically, so those actions wait without a request comment. The
+# check name is `codex-review`.
 #
-# Fork pull requests receive a read-only token; this gate only reads comments and
-# cannot request a review for them.
+# Fork pull requests receive a read-only token; this gate only reads comments
+# and cannot request a review for them.
+#
+# Fail-fast on a missing request (`GATE_REQUEST_GRACE_SECONDS: '0'`) stays
+# disabled until request-trigger reliability is validated over 7 days of
+# GATE_STATS; enabling it is a later, separate change.
 
 on:
   pull_request:
@@ -29,7 +39,7 @@ jobs:
     name: codex-review
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,6 +50,9 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          GATE_TIMEOUT_SECONDS: '2100'
+          GATE_PR_ACTION: ${{ github.event.action }}
+          GATE_TIMEOUT_SECONDS: '1200'
+          GATE_REVIEW_TIMEOUT_SECONDS: '900'
+          GATE_REQUEST_GRACE_SECONDS: '0'
           GATE_WARN_AFTER_SECONDS: '60'
         run: bash scripts/codex-review-gate.sh wait
