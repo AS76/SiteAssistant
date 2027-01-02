@@ -536,6 +536,73 @@ test('wait: a request older than the state keeps the clean verdict', () => {
   assert.equal(s.result, 'clean');
 });
 
+// 12e. Codex P2 (2027-01-02): an older receipt must not revive the previous
+// verdict after a newer re-review request, even when the shared summary
+// comment is edited afterwards (updated_at 23:15) without changing its clean
+// flags. Only a receipt at/after the latest request (23:10) counts; the
+// boundary is inclusive, so a receipt exactly at the request qualifies.
+test('wait: a receipt older than the latest re-review request does not revive a verdict after a summary edit', () => {
+  const { run } = setup({
+    comments: [
+      botSummary({ updated: '2027-01-01T23:15:00Z' }),
+      botReceipt({ created: '2027-01-01T23:00:00Z' }),
+      userRequest({ created: '2027-01-01T23:10:00Z' }),
+    ],
+  });
+  const res = run();
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /unverified/);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+  assert.equal(stats(res.stdout).request, 'yes');
+});
+
+test('wait: a receipt at the latest re-review request proves the new verdict', () => {
+  const { run } = setup({
+    comments: [
+      botSummary({ updated: '2027-01-01T23:15:00Z' }),
+      botReceipt({ created: '2027-01-01T23:00:00Z' }),
+      botReceipt({ created: '2027-01-01T23:10:00Z' }),
+      userRequest({ created: '2027-01-01T23:10:00Z' }),
+    ],
+  });
+  const res = run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+  const s = stats(res.stdout);
+  assert.equal(s.request, 'yes');
+  assert.equal(s.result, 'clean');
+});
+
+// 12f. Same filter for PR review-object proof: a review submitted before the
+// latest request does not count; the reported first receipt is the earliest
+// review at/after the request (boundary inclusive).
+test('wait: a PR review object older than the latest re-review request is not proof', () => {
+  const comments = [
+    botSummary({ updated: '2027-01-01T23:15:00Z' }),
+    userRequest({ created: '2027-01-01T23:10:00Z' }),
+  ];
+  const oldOnly = setup({ comments, reviews: [botReview({ submitted: '2027-01-01T23:00:00Z' })] });
+  const resOld = oldOnly.run();
+  assert.equal(resOld.status, 3, resOld.stdout + resOld.stderr);
+  assert.match(resOld.stdout, /unverified/);
+  assert.match(resOld.stdout, /RESULT=timeout_review/);
+  assert.doesNotMatch(resOld.stdout, /RESULT=clean/);
+
+  const fresh = setup({
+    comments,
+    reviews: [
+      botReview({ submitted: '2027-01-01T23:00:00Z' }),
+      botReview({ submitted: '2027-01-01T23:10:00Z' }),
+    ],
+    summary: true,
+  });
+  const resFresh = fresh.run();
+  assert.equal(resFresh.status, 0, resFresh.stdout + resFresh.stderr);
+  assert.match(resFresh.stdout, /RESULT=clean/);
+  assert.match(readFileSync(fresh.stepSummary, 'utf8'), /- first receipt: 2027-01-01T23:10:00Z/);
+});
+
 // 12c. a request comment that explicitly names another commit is not a
 // request for HEAD, even when posted after the head commit date: the
 // automatic review's clean summary must stay clean (mode auto), not be

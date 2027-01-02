@@ -228,15 +228,17 @@ classify() {
 }
 
 # Returns 0 when a bot PR review object exists for the exact HEAD (prints the
-# earliest submitted_at), 1 when no proof exists, 2 on API failure.
+# earliest qualifying submitted_at; with a request for HEAD, only reviews at
+# or after it qualify), 1 when no proof exists, 2 on API failure.
 review_proof_for_head() {
   if ! ghc api --paginate "repos/$REPO/pulls/$PR/reviews?per_page=100" >"$REVIEWS_FILE" 2>/dev/null; then
     return 2
   fi
   [ -s "$REVIEWS_FILE" ] || return 1
-  if ! python3 - "$HEAD" "$REVIEWS_FILE" >"$REVIEWTS_FILE" <<'PY'
+  if ! python3 - "$HEAD" "$REVIEWS_FILE" "$REQUEST_TIME" >"$REVIEWTS_FILE" <<'PY'
 import sys, json
 head, path = sys.argv[1], sys.argv[2]
+request = sys.argv[3] if len(sys.argv) > 3 else ''
 # `gh api --paginate` concatenates one JSON array per page; decode each in turn.
 data = []
 dec = json.JSONDecoder()
@@ -263,6 +265,8 @@ for r in data:
     if r.get('commit_id') != head:
         continue
     t = r.get('submitted_at') or ''
+    if request and t < request:
+        continue
     if not best or t < best:
         best = t
 if not best:
@@ -370,22 +374,6 @@ if best is not None:
     elif val is False:
         unresolved = 'false'
 
-# Receipt proof: a bot comment naming the reviewed commit short sha.
-for c in data:
-    if (c.get('user') or {}).get('login') != BOT:
-        continue
-    body = c.get('body') or ''
-    if 'codex-review-receipt:v1' not in body:
-        continue
-    m = re.search(r'\*\*Reviewed commit:\*\*\s*`([0-9a-fA-F]{7,40})`', body)
-    if not m:
-        continue
-    if not head.lower().startswith(m.group(1).lower()):
-        continue
-    t = c.get('created_at') or ''
-    if not receipt or t < receipt:
-        receipt = t
-
 # Request evidence: a non-bot `@codex review` comment for this HEAD. SHA-like
 # tokens (7-40 hex) in the body decide: any token matching the HEAD prefix
 # (at least 7 chars) means the request targets HEAD; tokens that name only
@@ -413,6 +401,28 @@ for c in data:
         continue
     if not request or created > request:
         request = created
+
+# Receipt proof: a bot comment naming the reviewed commit short sha. When a
+# re-review was requested for HEAD, only a receipt at or after the latest
+# matching request counts: an older receipt answering the previous request
+# must not revive the previous verdict merely because the shared summary
+# comment was edited afterwards (which moves the whole comment updated_at).
+for c in data:
+    if (c.get('user') or {}).get('login') != BOT:
+        continue
+    body = c.get('body') or ''
+    if 'codex-review-receipt:v1' not in body:
+        continue
+    m = re.search(r'\*\*Reviewed commit:\*\*\s*`([0-9a-fA-F]{7,40})`', body)
+    if not m:
+        continue
+    if not head.lower().startswith(m.group(1).lower()):
+        continue
+    t = c.get('created_at') or ''
+    if request and t < request:
+        continue
+    if not receipt or t < receipt:
+        receipt = t
 
 print('state=%s' % state)
 print('unresolved=%s' % unresolved)
