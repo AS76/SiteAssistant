@@ -98,6 +98,7 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
   const dialog = panel.querySelector('dialog');
   let places, byId, rows, asset, selectedId, placeId = null;
   let listVersion = 0, detailVersion = 0, saving = false;
+  let dialogState = null, dialogInitialState = null;
   const active = () => panel.parentElement === root && panel.isConnected;
 
   function selectRow() {
@@ -288,6 +289,11 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
         alert.textContent = errorText(error);
       });
     }
+    // Same accidental-close guard as the generic #modal: Escape must not
+    // silently discard entered data. The explicit Cancel button still closes.
+    // Snapshot after every mount so selector-rendered controls are pristine.
+    dialogState = () => JSON.stringify([[...new FormData(form).entries()], destination]);
+    dialogInitialState = dialogState();
     dialog.showModal();
     cancel.focus();
 
@@ -348,7 +354,9 @@ export function mountAssets(root, { api, site, role, canWrite = true, userId, la
     });
   }
 
-  dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+  dialog.addEventListener('cancel', event => {
+    if (saving || (dialogState && dialogState() !== dialogInitialState)) event.preventDefault();
+  });
   search.addEventListener('input', renderList);
   status.addEventListener('change', renderList);
   includeArchived.addEventListener('change', loadList);
