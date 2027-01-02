@@ -38,6 +38,9 @@ async function database(t, driver, initialize = true) {
   return db;
 }
 const plain = value => JSON.parse(JSON.stringify(value));
+const hseMinimized = new Set(['persons_involved', 'notes', 'measures', 'location']);
+const withoutMinimized = (module, row) => module.type === 'hse_event'
+  ? Object.fromEntries(Object.entries(row).filter(([key]) => !hseMinimized.has(key))) : row;
 // Raw DATE values from PGlite are Dates; audit preserves calendar dates as strings.
 const snapshot = (module, row) => {
   const result = plain(row);
@@ -50,7 +53,8 @@ const modules = [
     create: createHseEvent, update: updateHseEvent, remove: deleteHseEvent, list: listHseEvents,
     input: () => ({ type: 'near_miss', severity: 'low', occurredOn: '2026-11-10', personsInvolved: 0 }),
     patch: { severity: 'high', persons_involved: null, notes: null },
-    diff: { severity: { from: 'low', to: 'high' }, persons_involved: { from: 0, to: null }, notes: { from: 'Synthetic note', to: null } },
+    // F-24: minimized hse_event snapshots omit persons_involved/notes/measures/location.
+    diff: { severity: { from: 'low', to: 'high' } },
     missing: 'HSE_NOT_FOUND', summary: hseSummary },
   { type: 'certification', table: 'employee_certifications', path: 'certifications', module: 'certifications',
     dates: ['issued_on', 'expires_on'],
@@ -88,7 +92,7 @@ for (const driver of ['sqlite', 'pg']) test(`Audit trail ${driver === 'pg' ? 'PG
       let audit = await events(f.site, module, row);
       t.assert.strictEqual(audit.length, 1);
       const created = snapshot(module, await db.get(`SELECT * FROM ${module.table} WHERE id = ?`, row.id));
-      t.assert.deepStrictEqual(JSON.parse(audit[0].changes), Object.fromEntries(Object.entries(created).filter(([, value]) => value !== null)));
+      t.assert.deepStrictEqual(JSON.parse(audit[0].changes), withoutMinimized(module, Object.fromEntries(Object.entries(created).filter(([, value]) => value !== null))));
       t.assert.strictEqual(audit[0].action, 'create');
       t.assert.strictEqual(audit[0].actor, users.editor.id);
       t.assert.strictEqual(audit[0].actor_name, users.editor.name);
@@ -118,7 +122,7 @@ for (const driver of ['sqlite', 'pg']) test(`Audit trail ${driver === 'pg' ? 'PG
       const deletion = audit.find(event => event.action === 'delete');
       t.assert.strictEqual(deletion.actor, users.editor.id);
       t.assert.strictEqual(deletion.at, stored.deleted_at);
-      t.assert.deepStrictEqual(JSON.parse(deletion.changes), beforeDelete);
+      t.assert.deepStrictEqual(JSON.parse(deletion.changes), withoutMinimized(module, beforeDelete));
       if (module.type === 'certification') {
         t.assert.strictEqual(Object.hasOwn(JSON.parse(deletion.changes), 'days_left'), false);
         t.assert.strictEqual(Object.hasOwn(JSON.parse(deletion.changes), 'status'), false);
@@ -263,14 +267,20 @@ for (const driver of ['sqlite', 'pg']) test(`Audit trail ${driver === 'pg' ? 'PG
   await t.test('concurrent writers preserve a continuous diff chain and deleted rows cannot be resurrected', async t => {
     for (const module of modules) {
       const f = await fixture(), row = await f.create(module);
+      // F-24: hse_event notes are minimized out of the audit diff, so the
+      // chain is exercised on the non-sensitive event_no instead.
+      const chainField = module.type === 'hse_event' ? 'event_no' : 'notes';
+      const chainPatches = module.type === 'hse_event'
+        ? [{ event_no: 'SYN-CONCURRENT-B' }, { event_no: 'SYN-CONCURRENT-C' }]
+        : [{ notes: 'Synthetic note B' }, { notes: 'Synthetic note C' }];
       await Promise.all([
-        module.update(db, row.id, { notes: 'Synthetic note B' }, users.editor),
-        module.update(db, row.id, { notes: 'Synthetic note C' }, users.owner),
+        module.update(db, row.id, chainPatches[0], users.editor),
+        module.update(db, row.id, chainPatches[1], users.owner),
       ]);
       const audit = await events(f.site, module, row);
-      const diffs = audit.filter(event => event.action === 'update').map(event => JSON.parse(event.changes).notes);
+      const diffs = audit.filter(event => event.action === 'update').map(event => JSON.parse(event.changes)[chainField]);
       t.assert.strictEqual(diffs.length, 2);
-      const first = diffs.find(diff => diff.from === 'Synthetic note');
+      const first = diffs.find(diff => diff.from === (module.type === 'hse_event' ? null : 'Synthetic note'));
       t.assert.ok(first);
       const second = diffs.find(diff => diff.from === first.to);
       t.assert.ok(second);
