@@ -504,6 +504,45 @@ test('wait: a request older than the state keeps the clean verdict', () => {
   assert.equal(s.result, 'clean');
 });
 
+// 12c. a request comment that explicitly names another commit is not a
+// request for HEAD, even when posted after the head commit date: the
+// automatic review's clean summary must stay clean (mode auto), not be
+// superseded by a phantom request for this SHA (mode yes -> timeout_review).
+test('wait: a request naming another SHA does not supersede an automatic clean summary', () => {
+  const { run } = setup({
+    comments: [
+      autoSummary(),
+      userRequest({
+        created: '2027-01-01T23:05:00Z',
+        body: '@codex review for `' + OTHER_SHA + '`',
+      }),
+    ],
+    reviews: [],
+  });
+  const res = run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+  const s = stats(res.stdout);
+  assert.equal(s.request, 'auto');
+  assert.equal(s.result, 'clean');
+});
+
+// 12d. a 7-char SHA token naming HEAD is a request for HEAD even when the
+// comment predates the head commit date (no date fallback involved): the
+// watcher writes 7-char short SHAs, which a 10-char prefix check never hits.
+test('wait: a 7-char SHA token naming HEAD counts as a request for HEAD', () => {
+  const { run } = setup({
+    comments: [userRequest({
+      created: '2027-01-01T22:45:00Z',
+      body: '@codex review ' + HEAD.slice(0, 7),
+    })],
+  });
+  const res = run();
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  assert.equal(stats(res.stdout).request, 'yes');
+});
+
 // 13. repeated API failures are distinguishable from an empty comment list.
 test('wait: three consecutive API failures exit 4 (api_error)', () => {
   const { fixturesDir, run } = setup({ comments: [] });

@@ -386,8 +386,12 @@ for c in data:
     if not receipt or t < receipt:
         receipt = t
 
-# Request evidence: a non-bot `@codex review` comment for this HEAD, either
-# naming the head short sha or posted after the head commit date.
+# Request evidence: a non-bot `@codex review` comment for this HEAD. SHA-like
+# tokens (7-40 hex) in the body decide: any token matching the HEAD prefix
+# (at least 7 chars) means the request targets HEAD; tokens that name only
+# other commits mean it does not, whatever the date. Only a body with no
+# SHA-like token at all falls back to "posted at or after the head commit
+# date".
 for c in data:
     login = (c.get('user') or {}).get('login') or ''
     if login == BOT or login.endswith('[bot]'):
@@ -398,11 +402,13 @@ for c in data:
     created = c.get('created_at') or ''
     if not created:
         continue
-    for_head = False
-    if short and short in body:
-        for_head = True
+    tokens = re.findall(r'\b[0-9a-fA-F]{7,40}\b', body)
+    if tokens:
+        for_head = any(head.lower().startswith(t.lower()) for t in tokens)
     elif head_date and created >= head_date:
         for_head = True
+    else:
+        for_head = False
     if not for_head:
         continue
     if not request or created > request:
