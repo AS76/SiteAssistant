@@ -108,6 +108,19 @@ function makeFakeBin({ clockFile, fixturesDir }) {
     '  fi',
     '  cat "$GH_FIXTURES/comments"',
     '}',
+    '# Optional transient failures: the first N commits/ calls fail while',
+    '# the counter in $GH_FIXTURES/commit_date_fail_times is positive.',
+    'commit_date_now() {',
+    '  if [ -f "$GH_FIXTURES/commit_date_fail_times" ]; then',
+    '    n=$(cat "$GH_FIXTURES/commit_date_fail_times")',
+    '    if [ "$n" -gt 0 ]; then',
+    '      printf \'%s\' "$((n - 1))" > "$GH_FIXTURES/commit_date_fail_times"',
+    '      echo "gh: simulated transient failure" >&2',
+    '      return 1',
+    '    fi',
+    '  fi',
+    '  cat "$GH_FIXTURES/commit_date"',
+    '}',
     'if [ "${1:-}" = "pr" ]; then',
     '  if [ -f "$GH_FIXTURES/api_fail" ]; then echo "gh: simulated API failure" >&2; exit 1; fi',
     '  cat "$GH_FIXTURES/headoid"',
@@ -118,7 +131,7 @@ function makeFakeBin({ clockFile, fixturesDir }) {
     '  case "$*" in',
     '    *"/reviews"*) cat "$GH_FIXTURES/reviews"; exit $? ;;',
     '    *"--paginate"*) comments_now; exit $? ;;',
-    '    *"commits/"*) cat "$GH_FIXTURES/commit_date"; exit $? ;;',
+    '    *"commits/"*) commit_date_now; exit $? ;;',
     '  esac',
     'fi',
     'echo "fake gh: unexpected arguments: $*" >&2',
@@ -372,6 +385,25 @@ test('wait: an automatic summary is not clean when the head commit date is unava
   const ok = dated.run('wait', { GATE_PR_ACTION: 'opened' });
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.match(ok.stdout, /RESULT=clean/);
+});
+
+// 7c3. a transient head-date failure at job start is retried while polling:
+// the first evaluate still fails closed (unverified), and once the retry
+// lands the date the same automatic summary becomes clean in the same run.
+test('wait: a missing head commit date is retried on polling until it lands', () => {
+  const { fixturesDir, run } = setup({ comments: [autoSummary()], reviews: [] });
+  // Fail the initial fetch and the first poll's retry; succeed afterwards.
+  writeFileSync(join(fixturesDir, 'commit_date_fail_times'), '2');
+  const res = run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  // Poll 1 evaluated with no date: unverified, not clean.
+  assert.match(res.stdout, /unverified/);
+  assert.match(res.stdout, /RESULT=clean/);
+  const s = stats(res.stdout);
+  assert.equal(s.polls, '2');
+  assert.equal(s.result, 'clean');
+  // initial fetch + poll1(head,retry,comments,reviews) + poll2(head,retry,comments).
+  assert.equal(s.gh_calls, '8');
 });
 
 // 7d. the summary row is not proof when the completion predates the head

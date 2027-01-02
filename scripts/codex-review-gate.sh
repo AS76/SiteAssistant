@@ -498,6 +498,12 @@ while :; do
       finish api_error 4
     fi
   else
+    # Retry a missing head commit date once per poll: summary-only proof
+    # fails closed while it is empty, but one transient failure at job
+    # start must not block an automatic review for the whole run.
+    if [ -z "$HEAD_DATE" ]; then
+      fetch_head_date
+    fi
     if ! evaluate_once; then
       API_ERRS=$((API_ERRS + 1))
       echo "$(date -u +%FT%TZ) comments fetch failed (attempt $API_ERRS/$API_ERROR_LIMIT)"
