@@ -424,8 +424,14 @@ export function mountPlaces(root, { api, site, role, userId, language, offline, 
     }
     if (parentRoot) parentSelector();
     if (add) form.elements.kind.addEventListener('change', parentSelector);
+    // Same accidental-close guard as the generic #modal: Escape must not
+    // silently discard entered data. The explicit Cancel button still closes.
+    const snapshot = () => JSON.stringify([[...new FormData(form).entries()], parentId]);
+    const initialSnapshot = snapshot();
     cancel.addEventListener('click', () => dialog.close());
-    dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+    dialog.addEventListener('cancel', event => {
+      if (saving || snapshot() !== initialSnapshot) event.preventDefault();
+    });
     dialog.addEventListener('close', () => {
       dialog.remove();
       if (trigger.isConnected) trigger.focus();
