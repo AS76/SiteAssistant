@@ -68,11 +68,20 @@ gate itself:
   `no_request` and `pending`/`missing` with documented exit codes (0–6, 64).
   A superseded run exits `head_moved` (2) before any success, so a stale run
   can never authorize an unreviewed SHA.
+- **One evidence model.** The gate builds the evidence for HEAD once from
+  the comments: the latest bot state bound to the exact SHA, the latest
+  matching `@codex review` request, qualifying receipt comments, and (only
+  when a completed clean state still lacks comment proof) a lazily fetched
+  bot PR review object. All timestamps are parsed and compared as UTC
+  instants — `Z`-suffixed GitHub ISO strings with or without fractional
+  seconds — so no comparison relies on string ordering. A missing or invalid
+  timestamp where one is required fails closed, and a malformed or truncated
+  payload is an API failure, never partial evidence.
 - **Receipt authenticity.** A clean verdict is accepted only when the newest
   state for the exact HEAD says `completed` with `has_unresolved_findings=false`
-  **and** proof exists for that same SHA. Proof is path-aware, because the
-  connector's artifacts differ by trigger (measured on the last ten merged
-  PRs):
+  **and** proof exists for that same SHA at or after the latest matching
+  request. Proof is path-aware, because the connector's artifacts differ by
+  trigger (measured on the last ten merged PRs):
   - **Manual requests** always produce a receipt comment
     (`codex-review-receipt:v1` … `**Reviewed commit:** `<short>``) and/or a bot
     PR review object with `commit_id == HEAD` (observed on PR
@@ -84,15 +93,20 @@ gate itself:
     publish **only** the summary comment: no receipt, no review object.
     Requiring one there would systematically false-block every auto-reviewed
     PR, which the owner explicitly forbids. On this path the summary's own
-    completion row is the proof: it must name the head SHA and carry a
-    completion time at or after the head commit date, which also rejects the
-    PR #141-style carry-over (a flag set inherited from a review completed
-    before the head commit existed).
+    Code Review completion row is the proof: the row must be the Code Review
+    row (first table cell; a Security Review row is not proof however its
+    other cells read), name the head SHA and carry a valid completion time at
+    or after the head commit date, which also rejects the PR #141-style
+    carry-over (a flag set inherited from a review completed before the head
+    commit existed).
   - A clean-looking state with no proof on its path stays `pending` (logged
     `unverified`), not clean and not a hard block.
 - **Staleness.** A state older than a newer `@codex review` request for the
   same SHA is pending for that request: a re-review on the same SHA is
-  legitimate and the older verdict must not authorize the newer request.
+  legitimate and the older verdict must not authorize the newer request. A
+  request at the exact state timestamp does not supersede it (the boundary is
+  inclusive), while a state whose `updated_at` is missing or invalid can
+  never be shown newer and fails closed.
 - **Adaptive polling.** First check immediate, then 30 s up to 300 s elapsed,
   60 s up to 600 s, 120 s afterwards. Every `gh` call is counted and reported
   in a final `GATE_STATS polls=… gh_calls=… elapsed=… request=yes|no|auto
@@ -101,7 +115,9 @@ gate itself:
   over 7 days before any savings statement.
 - **API errors are visible.** `gh` failures are counted per consecutive
   attempt and exit `api_error` (4) after 3; an API failure is never masked as
-  an empty comment list.
+  an empty comment list. Malformed or truncated comments/reviews payloads are
+  API failures too, and `check` mode exits `api_error` (4) when the lazily
+  needed review proof cannot be read, like `wait` mode.
 - **Fail-fast stays disabled.** `GATE_REQUEST_GRACE_SECONDS: '0'` (default,
   disabled) keeps a guarded `no_request` (6) mechanism in the script for
   `synchronize`/`reopened`; it will be enabled in a later PR only after

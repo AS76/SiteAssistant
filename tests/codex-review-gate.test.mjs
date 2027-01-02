@@ -65,6 +65,7 @@ const autoSummary = ({
   sha = HEAD,
   rowSha,
   securityCompletedForHead = false,
+  securityTrigger,
   updated = '2027-01-01T23:00:00Z',
   completedAt = '2027-01-01T22:59:59.449491Z',
   trigger = 'PR opened',
@@ -88,7 +89,7 @@ const autoSummary = ({
     + '| --- | --- | --- | --- |\n'
     + '| 📝 **Code Review** | ✅ **Completed** <relative-time datetime="' + completedAt + '">' + completedAt + '</relative-time> | `' + (rowSha || sha).slice(0, 7) + '` | ' + trigger + ' |\n'
     + (securityCompletedForHead
-      ? '| 🛡️ **Security Review** | ✅ **Completed** <relative-time datetime="' + completedAt + '">' + completedAt + '</relative-time> | `' + HEAD.slice(0, 7) + '` | ' + trigger + ' |\n'
+      ? '| 🛡️ **Security Review** | ✅ **Completed** <relative-time datetime="' + completedAt + '">' + completedAt + '</relative-time> | `' + HEAD.slice(0, 7) + '` | ' + (securityTrigger || trigger) + ' |\n'
       : ''),
 });
 
@@ -129,7 +130,9 @@ function makeFakeBin({ clockFile, fixturesDir }) {
     'if [ "${1:-}" = "api" ]; then',
     '  if [ -f "$GH_FIXTURES/api_fail" ]; then echo "gh: simulated API failure" >&2; exit 1; fi',
     '  case "$*" in',
-    '    *"/reviews"*) cat "$GH_FIXTURES/reviews"; exit $? ;;',
+    '    *"/reviews"*)',
+    '      if [ -f "$GH_FIXTURES/reviews_fail" ]; then echo "gh: simulated reviews API failure" >&2; exit 1; fi',
+    '      cat "$GH_FIXTURES/reviews"; exit $? ;;',
     '    *"--paginate"*) comments_now; exit $? ;;',
     '    *"commits/"*) commit_date_now; exit $? ;;',
     '  esac',
@@ -640,6 +643,134 @@ test('wait: a 7-char SHA token naming HEAD counts as a request for HEAD', () => 
   assert.equal(res.status, 3, res.stdout + res.stderr);
   assert.match(res.stdout, /RESULT=timeout_review/);
   assert.equal(stats(res.stdout).request, 'yes');
+});
+
+// 12g. timestamps are compared as UTC instants, not strings: a fractional
+// receipt in the same second as a whole-second request is older than it
+// (string comparison would call it newer and accept a stale receipt).
+test('wait: a fractional-second request beats a whole-second receipt in the same second', () => {
+  const { run } = setup({
+    comments: [
+      botSummary({ updated: '2027-01-01T23:00:01Z' }),
+      botReceipt({ created: '2027-01-01T23:00:00Z' }),
+      userRequest({ created: '2027-01-01T23:00:00.500Z' }),
+    ],
+    reviews: [],
+  });
+  const res = run();
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /unverified/);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+});
+
+// 12h. the state/request boundary is inclusive on equal instants, with mixed
+// fractional forms: a whole-second request does not supersede a state whose
+// updated_at carries the same instant in fractional form (string comparison
+// would call the state stale because 'Z' > '.').
+test('wait: a request equal to the state timestamp does not supersede it', () => {
+  const { run } = setup({
+    comments: [
+      botSummary({ updated: '2027-01-01T23:00:00.000000Z' }),
+      botReceipt({ created: '2027-01-01T23:00:01Z' }),
+      userRequest({ created: '2027-01-01T23:00:00Z' }),
+    ],
+    reviews: [],
+  });
+  const res = run();
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+});
+
+// 12i. a request newer than a state whose updated_at is missing or invalid
+// fails closed: an undatable state can never be shown newer than the
+// request, so its clean flags cannot authorize it.
+test('wait: a request after an undatable state stays not clean', () => {
+  const { run } = setup({
+    comments: [
+      botSummary({ updated: 'not-a-timestamp' }),
+      botReceipt({ created: '2027-01-01T23:15:00Z' }),
+      userRequest({ created: '2027-01-01T23:10:00Z' }),
+    ],
+    reviews: [],
+  });
+  const res = run();
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=timeout_review/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+  assert.equal(stats(res.stdout).request, 'yes');
+});
+
+// 7h. fractional summary rows: a completion row in the same second as a
+// whole-second head date is at or after it and proves the review.
+test('wait: a fractional completion row at a whole-second head date proves clean', () => {
+  const { fixturesDir, run } = setup({ comments: [autoSummary({
+    updated: '2027-01-01T23:00:00Z',
+    completedAt: '2027-01-01T22:59:59.449491Z',
+  })], reviews: [] });
+  writeFileSync(join(fixturesDir, 'commit_date'), '2027-01-01T22:59:59Z\n');
+  const res = run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=clean/);
+});
+
+// 7i. the Code Review label check reads the first table cell only: a
+// Security Review row whose trigger cell mentions "Code Review" is still not
+// the Code Review row (a whole-line substring check would accept it).
+test('wait: a Security Review row mentioning Code Review in the trigger cell is not proof', () => {
+  const { run } = setup({
+    comments: [autoSummary({
+      rowSha: OTHER_SHA,
+      securityCompletedForHead: true,
+      securityTrigger: 'Code Review follow-up',
+    })],
+    reviews: [],
+  });
+  const res = run('wait', { GATE_PR_ACTION: 'opened' });
+  assert.equal(res.status, 3, res.stdout + res.stderr);
+  assert.match(res.stdout, /unverified/);
+  assert.doesNotMatch(res.stdout, /RESULT=clean/);
+});
+
+// 13b. a malformed or truncated comments payload is an API failure, never
+// partial evidence: check mode exits 4 immediately, wait mode after the
+// usual consecutive-failure threshold.
+test('malformed comments JSON is an API error, not missing evidence', () => {
+  const oneShot = setup({ comments: [] });
+  writeFileSync(join(oneShot.fixturesDir, 'comments'), '[{"user": {"login":');
+  const check = oneShot.run('check');
+  assert.equal(check.status, 4, check.stdout + check.stderr);
+  assert.match(check.stdout, /RESULT=api_error/);
+
+  const polling = setup({ comments: [] });
+  writeFileSync(join(polling.fixturesDir, 'comments'), '[{"user": {"login":');
+  const wait = polling.run('wait', { GATE_TIMEOUT_SECONDS: '1300', GATE_REVIEW_TIMEOUT_SECONDS: '900' });
+  assert.equal(wait.status, 4, wait.stdout + wait.stderr);
+  assert.match(wait.stdout, /RESULT=api_error/);
+  assert.equal(stats(wait.stdout).polls, '3');
+});
+
+// 13c. a malformed reviews payload while the lazy review proof is needed is
+// an API error, not "no proof": the run must not drift into unverified.
+test('wait: malformed reviews JSON when proof is needed exits 4, not unverified', () => {
+  const { fixturesDir, run } = setup({ comments: [botSummary()], reviews: [] });
+  writeFileSync(join(fixturesDir, 'reviews'), 'not json at all');
+  const res = run('wait', { GATE_TIMEOUT_SECONDS: '1300', GATE_REVIEW_TIMEOUT_SECONDS: '900' });
+  assert.equal(res.status, 4, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=api_error/);
+  assert.doesNotMatch(res.stdout, /unverified/);
+  assert.doesNotMatch(res.stdout, /RESULT=timeout_review/);
+});
+
+// 13d. check mode fails closed on a reviews API failure while the lazy proof
+// is needed, exactly like wait mode.
+test('check: a reviews API failure when proof is needed exits 4', () => {
+  const { fixturesDir, run } = setup({ comments: [botSummary()], reviews: [] });
+  writeFileSync(join(fixturesDir, 'reviews_fail'), '1');
+  const res = run('check');
+  assert.equal(res.status, 4, res.stdout + res.stderr);
+  assert.match(res.stdout, /RESULT=api_error/);
+  assert.doesNotMatch(res.stdout, /RESULT=pending/);
 });
 
 // 13. repeated API failures are distinguishable from an empty comment list.
