@@ -106,9 +106,10 @@ test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does
     ['logistics', ['logistics', 'places', 'assets', 'tools']],
     ['governance', ['documents', 'correspondence', 'client_messages', 'impacts', 'workforce_presence', 'registry']],
   ]);
-  // No grants: strict modules (and their aliased registers) stay hidden.
+  // No grants: strict modules (and their aliased registers) stay hidden;
+  // exceptions has no module of its own (S4-I1) and stays visible.
   assert.deepEqual(navHubs().flatMap(hub => hub.items),
-    ['today', 'overview', 'lookahead', 'tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs',
+    ['today', 'exceptions', 'overview', 'lookahead', 'tasks', 'diary', 'progress', 'deviations', 'bookings', 'wbs',
       'handover', 'areas', 'certifications', 'places', 'assets', 'tools', 'client_messages', 'impacts']);
   // Denying every view of a hub removes the hub, not just its views.
   assert.deepEqual(navHubs({ client_messages: false, impacts: false }).map(hub => hub.id),
@@ -124,10 +125,11 @@ test('navHubs keeps the fixed order, filters grants, omits emptied hubs and does
   // Lookahead follows the tasks module grant.
   assert.deepEqual(visibleModules(['lookahead'], { tasks: true }), ['lookahead']);
   assert.deepEqual(visibleModules(['lookahead'], { tasks: false }), []);
-  // The exceptions dashboard is gated by the strict quality module.
+  // S4-I1: the exceptions dashboard is an ungated aggregate view (no alias,
+  // no module of its own); the server gates each rule section per capability.
   assert.deepEqual(visibleModules(['exceptions'], { quality: true }), ['exceptions']);
-  assert.deepEqual(visibleModules(['exceptions'], { quality: false }), []);
-  assert.deepEqual(visibleModules(['exceptions'], {}), []);
+  assert.deepEqual(visibleModules(['exceptions'], { quality: false }), ['exceptions']);
+  assert.deepEqual(visibleModules(['exceptions'], {}), ['exceptions']);
   assert.deepEqual(visibleModules(['quality', 'wirs', 'itp', 'punch', 'documents', 'correspondence'], { quality: true, documents: 1 }),
     ['quality', 'wirs', 'itp', 'punch', 'documents', 'correspondence']);
   assert.deepEqual(visibleModules(['itp'], { quality: 1 }), ['itp']);

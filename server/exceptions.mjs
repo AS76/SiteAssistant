@@ -376,9 +376,15 @@ async function evaluateItp(db, site, ctx) {
     WHERE p.site_id = ? AND p.type = 'hold' AND p.status <> 'released'
     ORDER BY p.created_at, p.id`, site.id);
   const formatter = calendarDateFormatter(siteCalendar(site).timeZone);
+  // The linked progress item is a separate register (listSiteProgress requires
+  // the progress module): without it its title/planned start never reach the
+  // item, and a merely planned hold — whose inclusion depends on that planned
+  // start — is not reported at all.
+  const progressVisible = await moduleVisible(db, site, ctx.user, 'progress');
   const items = [];
   for (const row of rows) {
-    const plannedDay = row.progress_planned_start == null ? null
+    if (!progressVisible && row.status === 'planned') continue;
+    const plannedDay = !progressVisible || row.progress_planned_start == null ? null
       : typeof row.progress_planned_start === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.progress_planned_start)
         ? row.progress_planned_start
         : formatter(new Date(row.progress_planned_start));
@@ -424,9 +430,9 @@ async function evaluateItp(db, site, ctx) {
       expectedOwner: itpOwner(row.status),
       target: { view: 'itp', id: row.id },
       meta: {
-        progressTitle: row.progress_title ?? null,
+        progressTitle: progressVisible ? row.progress_title ?? null : null,
         placeName: row.place_name ?? null,
-        plannedStart: instantString(row.progress_planned_start),
+        plannedStart: progressVisible ? instantString(row.progress_planned_start) : null,
       },
     }));
   }
@@ -435,9 +441,14 @@ async function evaluateItp(db, site, ctx) {
 
 async function evaluatePunch(db, site, ctx) {
   const days = ctx.thresholds.punchDays;
+  // The published-handover signal reads the dossier registers (documents
+  // module) and the responsible names come from the registry collections:
+  // without those grants neither signal nor name reaches the item.
+  const documentsVisible = await moduleVisible(db, site, ctx.user, 'documents');
+  const registryVisible = await moduleVisible(db, site, ctx.user, 'registry');
   // Same perimeter as the handover area register: the latest issued revision
   // of each dossier, published or superseded by a draft not yet issued.
-  const refs = await db.all(`SELECT DISTINCT hr.ref_kind, hr.ref_id
+  const refs = !documentsVisible ? [] : await db.all(`SELECT DISTINCT hr.ref_kind, hr.ref_id
     FROM handover_revision_refs hr
     JOIN handover_dossier_revisions rev ON rev.id = hr.revision_id
     JOIN handover_dossiers hd ON hd.id = rev.dossier_id
@@ -469,6 +480,8 @@ async function evaluatePunch(db, site, ctx) {
       || inPublishedHandover;
     const urgency = critical ? 'critical' : 'high';
     const areaName = areaKind === 'place' ? row.place_name : row.asset_name;
+    const owner = punchOwner(row);
+    if (!registryVisible) delete owner.name;
     items.push(baseItem(site, 'punch_blocking_open', 'punch', {
       id: row.id,
       urgency,
@@ -478,14 +491,14 @@ async function evaluatePunch(db, site, ctx) {
       ageDays,
       ageKind: 'since_requested',
       occurredAt: instantString(row.requested_at),
-      expectedOwner: punchOwner(row),
+      expectedOwner: owner,
       target: { view: 'punch', id: row.id },
       meta: {
         areaKind,
         areaId,
         areaName: areaName ?? null,
         description: row.description,
-        inPublishedHandover,
+        ...(documentsVisible ? { inPublishedHandover } : {}),
       },
     }));
   }
@@ -503,6 +516,7 @@ async function evaluateCommitments(db, site, ctx) {
       AND c.promised_day >= ? AND c.promised_day <= ?
     ORDER BY c.promised_day, c.id`, site.id, startDay, ctx.operationalDate);
   if (rows.length === 0) return { unavailableReason: 'no_commitments_in_window' };
+  const named = await workforceNamesVisible(db, site, ctx.user);
   const items = [];
   for (const row of rows) {
     if (row.status !== 'mancato') continue;
@@ -531,7 +545,7 @@ async function evaluateCommitments(db, site, ctx) {
         taskStatus: row.task_status ?? null,
         promisedDay,
         result: row.result,
-        responsibleName: row.responsible_name ?? null,
+        ...(named ? { responsibleName: row.responsible_name ?? null } : {}),
         reasonCode: code ?? null,
       },
     }));
@@ -680,12 +694,16 @@ async function certificationsVisible(db, site, user) {
 // The identity of the person is a separate grant (listEmployees in
 // server/hr.mjs requires workforce_names): without it the item keeps the
 // certificate and drops every personal identifier.
-async function workforceNamesVisible(db, site, user) {
+async function moduleVisible(db, site, user, module) {
   try {
-    return await moduleAllowed(db, site.id, user, 'workforce_names');
+    return await moduleAllowed(db, site.id, user, module);
   } catch {
     return false;
   }
+}
+
+async function workforceNamesVisible(db, site, user) {
+  return moduleVisible(db, site, user, 'workforce_names');
 }
 
 // Personnel fitness: a certificate whose expiry day is behind the operational
@@ -747,6 +765,7 @@ async function evaluateHseCertifications(db, site, ctx) {
 async function evaluateTaskOverdue(db, site, ctx) {
   const days = ctx.thresholds.taskOverdueDays;
   const cutoffDay = addDays(ctx.operationalDate, -days);
+  const named = await workforceNamesVisible(db, site, ctx.user);
   const rows = await db.all(`SELECT t.id, t.title, t.status, t.area, t.company,
       t.executor, t.verifier, CAST(t.due_date AS TEXT) AS due_date
     FROM tasks t
@@ -772,8 +791,7 @@ async function evaluateTaskOverdue(db, site, ctx) {
         dueDate: dueDay,
         area: row.area ?? null,
         company: row.company ?? null,
-        executor: row.executor ?? null,
-        verifier: row.verifier ?? null,
+        ...(named ? { executor: row.executor ?? null, verifier: row.verifier ?? null } : {}),
       },
     }));
   }
@@ -787,6 +805,7 @@ async function evaluateTaskOverdue(db, site, ctx) {
 // unknown age is not a signal. Warning only (D-03): urgency stays 'attention'.
 async function evaluateVerificationStalled(db, site, ctx) {
   const days = ctx.thresholds.verificationStalledDays;
+  const named = await workforceNamesVisible(db, site, ctx.user);
   const rows = await db.all(`SELECT t.id, t.title, t.status, t.area, t.company, t.executor, t.verifier
     FROM tasks t WHERE t.site_id = ? AND t.status = 'to_verify'
     ORDER BY t.id`, site.id);
@@ -824,8 +843,7 @@ async function evaluateVerificationStalled(db, site, ctx) {
         toVerifySince: sinceDay,
         area: row.area ?? null,
         company: row.company ?? null,
-        executor: row.executor ?? null,
-        verifier: row.verifier ?? null,
+        ...(named ? { executor: row.executor ?? null, verifier: row.verifier ?? null } : {}),
       },
     }));
   }
@@ -962,27 +980,35 @@ export const NOT_COVERED = Object.freeze([
   Object.freeze({ areaKey: 'hse_actions_deadlines', reason: 'needs_owner_decision', priority: 'medium' }),
 ]);
 
-async function evaluateSiteRule(rule, db, site, ctx) {
+// Visibility of one rule on one site: its module gate plus any stricter
+// condition the rule declares. A module check that throws is `unavailable`
+// for that site; a stricter condition that is not met (or undecidable, which
+// fails closed) is an omission, exactly like a denied module, because the
+// member is not entitled to the register in the first place.
+async function ruleVisibility(rule, db, site, user) {
   let allowed;
   try {
-    allowed = await moduleAllowed(db, site.id, ctx.user, rule.module);
+    allowed = await moduleAllowed(db, site.id, user, rule.module);
   } catch (error) {
-    return { status: 'unavailable', reason: classifyQueryError(error), items: [] };
+    return { state: 'unavailable', reason: classifyQueryError(error) };
   }
-  if (!allowed) return null;
-  // Visibility condition of the rule: not met means omitted for this site, the
-  // same outcome as a denied module. It is never `unavailable`, because the
-  // member is not entitled to the register in the first place, and it fails
-  // closed (an undecidable check hides the rule rather than exposing it).
+  if (!allowed) return { state: 'denied' };
   if (rule.allowed) {
     let visible;
     try {
-      visible = await rule.allowed(db, site, ctx.user);
+      visible = await rule.allowed(db, site, user);
     } catch {
       visible = false;
     }
-    if (!visible) return null;
+    if (!visible) return { state: 'denied' };
   }
+  return { state: 'visible' };
+}
+
+async function evaluateSiteRule(rule, db, site, ctx, visibility) {
+  const check = visibility ?? await ruleVisibility(rule, db, site, ctx.user);
+  if (check.state === 'unavailable') return { status: 'unavailable', reason: check.reason, items: [] };
+  if (check.state !== 'visible') return null;
   try {
     const result = await rule.evaluate(db, site, ctx);
     if (result?.unavailableReason) {
@@ -1022,17 +1048,25 @@ export async function computeExceptions(db, user, params = {}, options = {}) {
   }
 
   const rules = [];
+  // Rules the member may read on at least one in-scope site. The declared
+  // coverage published below is limited to these: a rule behind a denied
+  // module (or a stricter visibility condition) does not appear at all, not
+  // even as catalog metadata. The set is independent of the rule filter.
+  const visibleRuleIds = new Set();
   for (const def of RULE_DEFS) {
-    if (parsed.rule && def.id !== parsed.rule) continue;
     const siteResults = [];
     for (const site of sites) {
+      const visibility = await ruleVisibility(def, db, site, user);
+      if (visibility.state === 'visible') visibleRuleIds.add(def.id);
+      if (parsed.rule && def.id !== parsed.rule) continue;
       const result = await evaluateSiteRule(def, db, site, {
         now, user, thresholds: parsed.thresholds,
         includeFuturePlanned: parsed.includeFuturePlanned,
         operationalDate: site.operationalDate,
-      });
+      }, visibility);
       if (result) siteResults.push({ site, ...result });
     }
+    if (parsed.rule && def.id !== parsed.rule) continue;
     // Module denied on every site in scope: the rule is omitted, not zero.
     if (siteResults.length === 0) continue;
     for (const result of siteResults) {
@@ -1106,11 +1140,12 @@ export async function computeExceptions(db, user, params = {}, options = {}) {
     allClear,
     partialData,
     summary,
-    // Declared coverage: the whole catalog and the uncovered areas, independent
-    // of the rule and urgency filters, so a client never shows a filtered view
-    // as if it were the full perimeter. Additive: no existing field changes.
+    // Declared coverage: the catalog entries the member may read (see
+    // visibleRuleIds) and the uncovered areas, independent of the rule and
+    // urgency filters, so a client never shows a filtered view as if it were
+    // the full perimeter. Additive: no existing field changes.
     coverage: {
-      rules: RULE_CATALOG.map(entry => ({ ...entry })),
+      rules: RULE_CATALOG.filter(entry => visibleRuleIds.has(entry.id)).map(entry => ({ ...entry })),
       notCovered: NOT_COVERED.map(entry => ({ ...entry })),
       complete: NOT_COVERED.length === 0,
     },

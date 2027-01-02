@@ -493,7 +493,11 @@ const strictModules = new Set(['logistics', 'workforce_names', 'workforce_presen
 // The correspondence register is not a separate grant: it lives inside the
 // strict documents module, exactly like the register it extends. The work
 // inspection requests live inside the strict quality module for the same reason.
-const moduleAliases = Object.freeze({ correspondence: 'documents', wirs: 'quality', itp: 'quality', punch: 'quality', exceptions: 'quality', lookahead: 'tasks' });
+// Exceptions has no alias and no module of its own (S4-I1): it is a
+// cross-module aggregate the server already gates rule by rule, so the view
+// stays visible independently of the strict quality module. With no alias
+// and no module entry, visibleModules admits it unless explicitly denied.
+const moduleAliases = Object.freeze({ correspondence: 'documents', wirs: 'quality', itp: 'quality', punch: 'quality', lookahead: 'tasks' });
 export function visibleModules(items, modules = {}) {
   return items.filter(module => {
     const target = moduleAliases[module] ?? module;

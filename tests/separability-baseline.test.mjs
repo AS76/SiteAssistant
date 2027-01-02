@@ -171,6 +171,14 @@ test('minimal cases: dashboard, report, reporting/overview and exceptions under 
   // The exceptions area has no module gate: it stays reachable.
   const exceptions = await read(`/api/exceptions?site_id=${site.id}`);
   assert.equal(exceptions.status, 200);
+  // S4-I1: under minimal (quality off) the quality rule sections and their
+  // coverage entries are absent, while the task rules stay.
+  const qualityRules = ['ncr_open_overdue', 'wir_pending_inspection', 'itp_hold_blocking', 'punch_blocking_open'];
+  for (const id of qualityRules) {
+    assert.ok(!exceptions.body.rules.some(rule => rule.id === id), id);
+    assert.ok(!exceptions.body.coverage.rules.some(rule => rule.id === id), `coverage ${id}`);
+  }
+  assert.ok(exceptions.body.rules.some(rule => rule.id === 'task_overdue'));
 });
 
 test('dashboard and report run without the optional impacts module', async t => {
@@ -355,7 +363,9 @@ test('the session module map and the navigation follow the preset', async t => {
   }
   const hubs = navHubs(modules);
   assert.deepEqual(hubs.map(hub => [hub.id, hub.items]), [
-    ['regia', ['today', 'overview', 'lookahead']],
+    // S4-I1: exceptions is visible under minimal (quality off); the API stays
+    // 200 and the server omits the quality rule sections per member.
+    ['regia', ['today', 'exceptions', 'overview', 'lookahead']],
     ['execution', ['tasks', 'diary']],
     ['assurance', ['handover', 'areas']],
     ['logistics', ['places', 'assets']],

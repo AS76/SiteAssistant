@@ -374,8 +374,18 @@ export function exceptionsToolbarMarkup(data, filters = {}, ctx = {}) {
     : fill(t('exceptionsActiveSite'), { site: siteLabel });
   const selectedRule = filters.rule || '';
   const selectedUrgency = filters.urgency || '';
+  // The server gates the declared coverage per member: when it is present,
+  // the filter offers only the rules that member may read. Without a
+  // declared coverage the full vocabulary is offered, as before.
+  const declared = Array.isArray(data?.coverage?.rules)
+    ? data.coverage.rules.map(rule => rule?.id).filter(id => RULE_IDS.includes(id))
+    : [];
+  // A present-but-empty coverage is an explicit server gate (no readable
+  // rule sources): offer no rule instead of the full vocabulary. Only an
+  // absent coverage array falls back to RULE_IDS.
+  const offeredRules = Array.isArray(data?.coverage?.rules) ? declared : RULE_IDS;
   const ruleOptions = [{ value: '', label: t('exceptionsAllRules') },
-    ...RULE_IDS.map(id => ({ value: id, label: t(exceptionRuleKey(id)) }))];
+    ...offeredRules.map(id => ({ value: id, label: t(exceptionRuleKey(id)) }))];
   const urgencyOptions = [{ value: '', label: t('exceptionsAllUrgencies') },
     ...URGENCY_IDS.map(id => ({ value: id, label: t(exceptionUrgencyKey(id)) }))];
   const select = (name, labelKey, options, selected) => `<label class="field exceptions-filter"><span>${esc(t(labelKey))}</span>

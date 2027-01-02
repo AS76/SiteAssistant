@@ -438,7 +438,7 @@ test('the shell renders the six-slot bottom bar on mobile and the hub bar with s
       assert.doesNotMatch(nav.innerHTML, /href="#tasks"/);
       // The sub-strip lists La Regia's views with the current page marked once.
       assert.equal(subnav.hidden, false);
-      assert.deepEqual([...subnav.innerHTML.matchAll(/href="#([^"]+)"/g)].map(match => match[1]), ['today', 'overview']);
+      assert.deepEqual([...subnav.innerHTML.matchAll(/href="#([^"]+)"/g)].map(match => match[1]), ['today', 'exceptions', 'overview']);
       assert.equal((subnav.innerHTML.match(/aria-current="page"/g) || []).length, 1);
     }
   }
