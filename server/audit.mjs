@@ -34,6 +34,9 @@ const actions = ['create', 'update', 'delete', 'move', 'archive', 'revoke'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const seededTemplateId = /^tpl_[a-z][a-z0-9_]{1,63}_v1$/;
 const metadata = new Set(['id', 'site_id', 'created_at', 'updated_at', 'deleted_at']);
+// F-24: future hse_event audit rows prove the event without replicating its
+// narrative/personal snapshot fields; the domain row keeps them unchanged.
+const hseEventMinimizedFields = new Set(['persons_involved', 'notes', 'measures', 'location']);
 const invalid = message => { throw new RepositoryError(400, message, 'AUDIT_INVALID'); };
 
 function validId(value, field) {
@@ -66,6 +69,7 @@ export async function appendAuditEvent(tx, { entityType, action, before, after, 
       ? Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))
       : row;
   }
+  if (entityType === 'hse_event') for (const field of hseEventMinimizedFields) delete changes[field];
   if (note != null) changes.note = note;
   const seededTemplate = entityType === 'hse_inspection_template' && seededTemplateId.test(row.id);
   if (seededTemplate) changes.template_id = row.id;
