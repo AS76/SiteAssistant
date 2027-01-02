@@ -96,7 +96,8 @@ const createRequest = (db, email, scope = {}) => governance.createInvitationRequ
 async function approve(db, email, scope = {}) {
   const created = await createRequest(db, email, scope);
   await governance.verifyInvitationRequest(db, created.id);
-  await governance.approveInvitationRequest(db, created.id, { approver_ref: 'approver-1', approval_ref: 'approval-1' });
+  // approval_ref is globally unique (migration 128): fresh ref per approval.
+  await governance.approveInvitationRequest(db, created.id, { approver_ref: 'approver-1', approval_ref: `approval-${randomUUID()}` });
   return created.id;
 }
 

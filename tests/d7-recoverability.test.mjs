@@ -24,7 +24,7 @@ test('D7: a registry row for an unshipped future version is preserved and never 
   let db = await openDb(path, { driver: 'sqlite' });
   const applied = (await db.all('SELECT version FROM schema_migrations ORDER BY version')).map(row => row.version);
   t.assert.deepStrictEqual(applied, versions);
-  t.assert.strictEqual(applied.at(-1), '127');
+  t.assert.strictEqual(applied.at(-1), '128');
   // A second pass over the same file applies nothing and changes nothing.
   t.assert.strictEqual(await migrate(db, { driver: 'sqlite', demoSandbox: false }), 0);
   await db.run("INSERT INTO schema_migrations VALUES ('999', '2027-01-01T00:00:00.000Z')");
@@ -42,7 +42,7 @@ test('D7: a registry row for an unshipped future version is preserved and never 
 // G2 evidence gap (docs/d7-recoverability.md addendum 2027-01-02): the same
 // reconstruction on the PostgreSQL dialect, in-process via PGlite only —
 // not a real external PostgreSQL server. Pins that every shipped pg
-// migration applies from an empty schema, ends at 127, and a second pass
+// migration applies from an empty schema, ends at 128, and a second pass
 // is a byte-identical no-op.
 test('D7/G2: PostgreSQL-dialect migrations reconstruct from an empty PGlite schema and repeat as a no-op', async t => {
   const pg = new PGlite();
@@ -59,7 +59,7 @@ test('D7/G2: PostgreSQL-dialect migrations reconstruct from an empty PGlite sche
   t.assert.strictEqual(await migrate(db, { driver: 'pg', demoSandbox: false }), versions.length);
   const applied = await db.all('SELECT version, applied_at FROM schema_migrations ORDER BY version');
   t.assert.deepStrictEqual(applied.map(row => row.version), versions);
-  t.assert.strictEqual(applied.at(-1).version, '127');
+  t.assert.strictEqual(applied.at(-1).version, '128');
   for (const row of applied) t.assert.ok(Number.isFinite(Date.parse(row.applied_at)));
 
   t.assert.strictEqual(await migrate(db, { driver: 'pg', demoSandbox: false }), 0);

@@ -24,6 +24,10 @@ const PAST = '2020-01-01T00:00:00.000Z';
 const FUTURE = '2099-01-01T00:00:00.000Z';
 let emailSeq = 0;
 const freshEmail = () => `lead.${++emailSeq}@example.invalid`;
+// approval_ref is globally unique (migration 128), so every approval in
+// this suite needs its own ref; the first one stays 'approval-1'.
+let approvalSeq = 0;
+const freshApprovalRef = () => `approval-${++approvalSeq}`;
 
 async function expectError(promise, { code, message } = {}) {
   let caught;
@@ -45,12 +49,12 @@ const createRequest = (db, overrides = {}) => governance.createInvitationRequest
   ...overrides,
 });
 
-async function flowToApproved(db) {
+async function flowToApproved(db, approvalRef = freshApprovalRef()) {
   const created = await createRequest(db);
   await governance.verifyInvitationRequest(db, created.id);
   await governance.approveInvitationRequest(db, created.id, {
     approver_ref: 'approver-1',
-    approval_ref: 'approval-1',
+    approval_ref: approvalRef,
   });
   return created.id;
 }
@@ -102,6 +106,8 @@ for (const driver of ['sqlite', 'pg']) {
       await migrate(db, { driver: 'pg', demoSandbox: false });
     }
 
+    // Each driver gets a fresh database, so its first approval is approval-1.
+    approvalSeq = 0;
     await t.test('the full flow records one event per transition with contiguous versions', async () => {
       const id = await flowToActivated(db, FUTURE);
       const row = await rowOf(db, id);
@@ -166,6 +172,78 @@ for (const driver of ['sqlite', 'pg']) {
       assert.equal(row.approved_at, null);
       assert.deepEqual((await eventsOf(db, id)).map(event => event.event), ['requested', 'verified']);
     });
+
+    await t.test('an approval_ref already used by another request is refused without writing', async () => {
+      const first = await flowToApproved(db);
+      const firstRef = (await rowOf(db, first)).approval_ref;
+      const second = (await createRequest(db)).id;
+      await governance.verifyInvitationRequest(db, second);
+      // The trimmed stored value is what collides.
+      await expectError(governance.approveInvitationRequest(db, second, {
+        approver_ref: 'approver-1',
+        approval_ref: `  ${firstRef}  `,
+      }), { code: 'APPROVAL_REF_IN_USE' });
+      const rejected = await rowOf(db, second);
+      assert.equal(rejected.status, 'verified');
+      assert.equal(rejected.approver_ref, null);
+      assert.equal(rejected.approval_ref, null);
+      assert.equal(rejected.approved_at, null);
+      assert.deepEqual((await eventsOf(db, second)).map(event => event.event), ['requested', 'verified']);
+      // approver_ref stays free text: the same approver with a fresh
+      // approval_ref approves fine.
+      await governance.approveInvitationRequest(db, second, {
+        approver_ref: 'approver-1',
+        approval_ref: freshApprovalRef(),
+      });
+      assert.equal((await rowOf(db, second)).status, 'approved');
+      // No case-folding: a differently-cased ref is a different ref.
+      const third = (await createRequest(db)).id;
+      await governance.verifyInvitationRequest(db, third);
+      await governance.approveInvitationRequest(db, third, {
+        approver_ref: 'approver-2',
+        approval_ref: firstRef.toUpperCase(),
+      });
+      assert.equal((await rowOf(db, third)).approval_ref, firstRef.toUpperCase());
+      // Multiple NULL approval_ref values coexist (unapproved requests).
+      const pending = [(await createRequest(db)).id, (await createRequest(db)).id];
+      for (const pendingId of pending) assert.equal((await rowOf(db, pendingId)).approval_ref, null);
+    });
+
+    await t.test('re-approving the same request with its own ref keeps the transition error', async () => {
+      const id = await flowToApproved(db);
+      const ownRef = (await rowOf(db, id)).approval_ref;
+      await expectError(governance.approveInvitationRequest(db, id, {
+        approver_ref: 'approver-1',
+        approval_ref: ownRef,
+      }), { code: 'INVITATION_TRANSITION' });
+      assert.equal((await rowOf(db, id)).status, 'approved');
+    });
+
+    if (driver === 'sqlite') {
+      await t.test('two simultaneous approvals with the same ref produce one success and one conflict', async () => {
+        const ref = freshApprovalRef();
+        const contenders = [];
+        for (let i = 0; i < 2; i++) {
+          const contender = (await createRequest(db)).id;
+          await governance.verifyInvitationRequest(db, contender);
+          contenders.push(contender);
+        }
+        const results = await Promise.allSettled(contenders.map(id => governance.approveInvitationRequest(db, id, {
+          approver_ref: 'approver-1',
+          approval_ref: ref,
+        })));
+        const fulfilled = results.filter(result => result.status === 'fulfilled');
+        const rejected = results.filter(result => result.status === 'rejected');
+        assert.equal(fulfilled.length, 1);
+        assert.equal(rejected.length, 1);
+        assert.equal(rejected[0].reason.code, 'APPROVAL_REF_IN_USE');
+        const owners = await db.all('SELECT id, status FROM invitation_requests WHERE approval_ref = ?', ref);
+        assert.equal(owners.length, 1);
+        assert.equal(owners[0].status, 'approved');
+        const loser = contenders.find(id => id !== owners[0].id);
+        assert.equal((await rowOf(db, loser)).status, 'verified');
+      });
+    }
 
     await t.test('issue is rejected from any status other than approved', async () => {
       const requested = (await createRequest(db)).id;
@@ -346,6 +424,7 @@ describe('invitation governance issue eligibility gate', () => {
         await migrate(db, { driver: 'pg', demoSandbox: false });
       }
 
+      approvalSeq = 0;
       // Approve a request created from `overrides` (email, site_id and
       // site_role included) through the standard create -> verify ->
       // approve flow.
@@ -354,7 +433,7 @@ describe('invitation governance issue eligibility gate', () => {
         await governance.verifyInvitationRequest(db, created.id);
         await governance.approveInvitationRequest(db, created.id, {
           approver_ref: 'approver-1',
-          approval_ref: 'approval-1',
+          approval_ref: freshApprovalRef(),
         });
         return created;
       };

@@ -718,5 +718,11 @@
     "file": "127_weekly_commitment_constraints.sql",
     "sqlite": "c584efbffcb244a677e4987883420a50f41b54e436622cd6406fa40dc02825ed",
     "pg": "62f6efb568ac48134855f27af9530922cb6474b3619c95a32489ad09cfa8767f"
+  },
+  {
+    "version": "128",
+    "file": "128_invitation_approval_ref_unique.sql",
+    "sqlite": "1f7067bb650f18074f11c8f8f8a75ad7311eba9224a1f4bbf66ce984f963b3d0",
+    "pg": "1f7067bb650f18074f11c8f8f8a75ad7311eba9224a1f4bbf66ce984f963b3d0"
   }
 ]

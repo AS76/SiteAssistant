@@ -6,6 +6,7 @@
 // The ledger keeps one live request per subject email, so an earlier live
 // request for the same email is reused when it is still approved for the same
 // scope, and retired (denied) otherwise, before a new one is created.
+import { randomUUID } from 'node:crypto';
 import * as governance from '../../server/invitation-governance.mjs';
 
 const KEY_ID = 'test';
@@ -41,6 +42,8 @@ export async function approvedRequest(db, email, fields = {}) {
     ...scope,
   });
   await governance.verifyInvitationRequest(db, created.id);
-  await governance.approveInvitationRequest(db, created.id, { approver_ref: 'approver-1', approval_ref: 'approval-1' });
+  // approval_ref is globally unique (migration 128): every new approval
+  // needs a fresh synthetic ref, even when an earlier request is retired.
+  await governance.approveInvitationRequest(db, created.id, { approver_ref: 'approver-1', approval_ref: `approval-${randomUUID()}` });
   return created.id;
 }

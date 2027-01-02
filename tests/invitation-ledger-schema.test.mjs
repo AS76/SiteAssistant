@@ -140,10 +140,12 @@ for (const driver of ['sqlite', 'pg']) {
       await assert.rejects(() => insertRequest({ site_role: 'admin' }), /check/i);
       await assert.rejects(() => insertRequest({ status: 'approved' }), /check/i);
       await assert.rejects(() => insertRequest({ status: 'revoked' }), /check/i);
+      // Fresh refs: approval-1 above is taken (migration 128 unique index),
+      // and these two must fail on the validity CHECK, not on uniqueness.
       await assert.rejects(() => insertRequest({ status: 'approved', approved_at: at,
-        approver_ref: 'approver-1', approval_ref: 'approval-1', approval_valid_until: at }), /check/i);
+        approver_ref: 'approver-1', approval_ref: 'approval-2', approval_valid_until: at }), /check/i);
       await assert.rejects(() => insertRequest({ status: 'approved', approved_at: at,
-        approver_ref: 'approver-1', approval_ref: 'approval-1', approval_valid_until: '2026-01-01T00:00:00.000Z' }), /check/i);
+        approver_ref: 'approver-1', approval_ref: 'approval-3', approval_valid_until: '2026-01-01T00:00:00.000Z' }), /check/i);
 
       const id = await insertRequest();
       await assert.rejects(() => updateRequest(id, { status: 'unknown' }), /check/i);

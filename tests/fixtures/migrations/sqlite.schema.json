@@ -1751,6 +1751,24 @@
       }
     ]
   },
+  "index invitation_requests_approval_ref_unique": {
+    "relation": "invitation_requests",
+    "sql": "CREATE UNIQUE INDEX invitation_requests_approval_ref_unique\n  ON invitation_requests (approval_ref)\n  WHERE approval_ref IS NOT NULL",
+    "columns": [
+      {
+        "name": "approval_ref",
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 1
+      },
+      {
+        "name": null,
+        "descending": 0,
+        "coll": "BINARY",
+        "is_key": 0
+      }
+    ]
+  },
   "index invitation_requests_live_subject": {
     "relation": "invitation_requests",
     "sql": "CREATE UNIQUE INDEX invitation_requests_live_subject\n  ON invitation_requests (subject_email_hmac)\n  WHERE status IN ('requested', 'verified', 'approved', 'issued', 'activated', 'suspended')",

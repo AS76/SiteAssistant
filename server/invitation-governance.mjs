@@ -49,6 +49,14 @@ const transitionError = (from, to) => fail(409, `Transition from ${from} to ${to
 const notApproved = message => fail(409, message, 'INVITATION_NOT_APPROVED');
 const notExpiredAccess = message => fail(409, message, 'INVITATION_ACCESS_NOT_EXPIRED');
 const approvalNotExpired = message => fail(409, message, 'INVITATION_APPROVAL_NOT_EXPIRED');
+const approvalRefInUse = () => fail(409, 'This approval_ref is already used by another invitation request.', 'APPROVAL_REF_IN_USE');
+
+// Storage wrappers in tests may not carry isUniqueViolation; classify the
+// two driver shapes directly when the storage does not provide it.
+function isUniqueViolation(db, error) {
+  if (typeof db?.isUniqueViolation === 'function') return db.isUniqueViolation(error);
+  return error?.code === '23505' || error?.errcode === 2067 || error?.errcode === 1555;
+}
 
 // ---- input validation helpers
 
@@ -240,17 +248,39 @@ export async function verifyInvitationRequest(db, id, input = {}, actor = OPERAT
 export async function approveInvitationRequest(db, id, input = {}, actor = OPERATOR_ACTOR) {
   objectInput(input);
   const approverRef = requireText(input.approver_ref, 'approver_ref', { max: 200 });
+  // requireText trims: uniqueness applies to the stored trimmed value,
+  // with no case-folding.
   const approvalRef = requireText(input.approval_ref, 'approval_ref', { max: 500 });
-  return db.transaction(async tx => {
-    const at = new Date().toISOString();
-    const validUntil = new Date(Date.parse(at) + invitationApprovalTtlHours() * 60 * 60 * 1000).toISOString();
-    return transition(tx, id, {
-      from: ['verified'], to: 'approved',
-      set: [['approved_at', at], ['approver_ref', approverRef], ['approval_ref', approvalRef], ['approval_valid_until', validUntil]],
-      actor: actorOf(actor),
-      note: optionalText(input.note, 'note', 1000),
+  try {
+    return await db.transaction(async tx => {
+      const at = new Date().toISOString();
+      const validUntil = new Date(Date.parse(at) + invitationApprovalTtlHours() * 60 * 60 * 1000).toISOString();
+      // Pre-check for a different request already owning this ref. A
+      // request that is not verified keeps the transition error (so
+      // re-approving the same request stays INVITATION_TRANSITION, never
+      // APPROVAL_REF_IN_USE against itself).
+      const existing = await findRequest(tx, id);
+      if (!existing) throw notFound();
+      if (existing.status === 'verified') {
+        const clash = await tx.get(
+          'SELECT id FROM invitation_requests WHERE approval_ref = ? AND id <> ?',
+          approvalRef, existing.id);
+        if (clash) throw approvalRefInUse();
+      }
+      return transition(tx, id, {
+        from: ['verified'], to: 'approved',
+        set: [['approved_at', at], ['approver_ref', approverRef], ['approval_ref', approvalRef], ['approval_valid_until', validUntil]],
+        actor: actorOf(actor),
+        note: optionalText(input.note, 'note', 1000),
+      });
     });
-  });
+  } catch (error) {
+    // Race lost after the pre-check: the partial unique index (migration
+    // 128) refused the UPDATE. Same conflict, and the transaction has
+    // already rolled back, so no state changed.
+    if (isUniqueViolation(db, error)) throw approvalRefInUse();
+    throw error;
+  }
 }
 
 // ---- issue
